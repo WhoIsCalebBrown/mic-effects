@@ -348,7 +348,7 @@ Panel {
              : at > 0.88 ? "#de9562"
              : at > 0.66 ? "#c89674"
              : "#e2b969"
-        Behavior on color { ColorAnimation { duration: 55 } }
+        Behavior on color { ColorAnimation { duration: Style.duration(55) } }
       }
     }
   }
@@ -1569,7 +1569,9 @@ Panel {
     text: root.muted ? "" : ""
     active: root.muted || root.live
     useActiveColor: true
-    activeColor: root.muted ? Commons.Color.urgent : root.fg
+    // barForeground follows a transparent bar's wallpaper-aware text color;
+    // the theme foreground (root.fg) is for the opaque popup rack.
+    activeColor: root.muted ? Commons.Color.urgent : root.barForeground
     tooltipText: (!root.connected && root.svc && root.svc.setupError ? root.svc.setupError
                 : root.muted ? "Microphone muted"
                 : root.live ? "Microphone in use"
