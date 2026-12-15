@@ -1770,6 +1770,71 @@ Panel {
               width: parent.width
               height: root.rowH
               spacing: Style.space(8)
+              Eng { text: "Vocal"; width: Style.space(56); anchors.verticalCenter: parent.verticalCenter }
+              Row {
+                height: parent.height
+                spacing: Style.space(5)
+                Push {
+                  text: "Both"
+                  on: root.svc ? root.svc.micChannel === "mono" : true
+                  enabled: !!root.svc
+                  anchors.verticalCenter: parent.verticalCenter
+                  onClicked: if (root.svc) root.svc.setMicChannel("mono")
+                }
+                Push {
+                  text: "Left"
+                  on: root.svc && root.svc.micChannel === "left"
+                  enabled: !!root.svc
+                  anchors.verticalCenter: parent.verticalCenter
+                  onClicked: if (root.svc) root.svc.setMicChannel("left")
+                }
+                Push {
+                  text: "Right"
+                  on: root.svc && root.svc.micChannel === "right"
+                  enabled: !!root.svc
+                  anchors.verticalCenter: parent.verticalCenter
+                  onClicked: if (root.svc) root.svc.setMicChannel("right")
+                }
+              }
+            }
+            Row {
+              visible: root.routingExpanded
+              width: parent.width
+              height: root.rowH
+              spacing: Style.space(8)
+              Eng { text: "Guitarix"; width: Style.space(56); anchors.verticalCenter: parent.verticalCenter }
+              Push {
+                id: guitarixToggle
+                width: Style.space(44)
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Mix"
+                on: root.svc ? root.svc.guitarixEnabled : false
+                enabled: !!root.svc
+                onClicked: if (root.svc) root.svc.setGuitarixEnabled(!root.svc.guitarixEnabled)
+              }
+              Fader {
+                width: parent.width - Style.space(56) - guitarixToggle.width - parent.spacing * 2
+                height: parent.height
+                enabled: !!root.svc && root.svc.guitarixEnabled
+                label: "Level"
+                readout: Math.round(live * 100) + "%"
+                value: root.svc ? root.svc.guitarixGain : 0.5
+                defaultValue: 0.5
+                inputMin: 0; inputMax: 100; inputDecimals: 0
+                onMoved: function(v) { if (root.svc) root.svc.setGuitarixGain(v) }
+                onReleased: function(v) { if (root.svc) root.svc.setGuitarixGain(v) }
+              }
+            }
+            Eng {
+              visible: root.routingExpanded && root.svc && root.svc.guitarixEnabled && !root.svc.guitarixAvailable
+              text: "Start Guitarix to add its processed output"
+              tracking: 0.04
+            }
+            Row {
+              visible: root.routingExpanded
+              width: parent.width
+              height: root.rowH
+              spacing: Style.space(8)
               Eng { text: "Apps see"; width: Style.space(56); anchors.verticalCenter: parent.verticalCenter }
               Rectangle {
                 width: parent.width - Style.space(64)

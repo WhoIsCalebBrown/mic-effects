@@ -15,6 +15,14 @@ test: $(BUILD)/tst_studio $(BUILD)/tst_pitch_bypass $(BUILD)/tst_audio_ring
 	$(BUILD)/tst_pitch_bypass
 	$(BUILD)/tst_audio_ring
 
+# Optional end-to-end audio test using an isolated PipeWire and JACK session.
+test-guitarix: $(BIN) $(BUILD)/guitarix-tone
+	dbus-run-session -- python3 ../tests/tst_guitarix_mix.py "$(BIN)" "$(BUILD)/guitarix-tone"
+
+$(BUILD)/guitarix-tone: ../tests/guitarix_tone.cpp
+	@mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) -o $@ $< $(shell pkg-config --cflags --libs jack)
+
 $(BUILD)/tst_audio_ring: ../tests/tst_audio_ring.cpp src/audio_ring.hpp
 	@mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -o $@ ../tests/tst_audio_ring.cpp
@@ -33,4 +41,4 @@ $(BUILD)/%.o: src/%.cpp src/*.hpp
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean test
+.PHONY: all clean test test-guitarix

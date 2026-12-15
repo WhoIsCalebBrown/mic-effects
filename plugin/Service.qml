@@ -25,6 +25,10 @@ Item {
   readonly property bool capturing: !!mic.capturing
   readonly property bool hideAll: !!mic.hideAll
   readonly property bool sameForAll: mic.sameForAll !== false
+  readonly property bool guitarixEnabled: !!mic.guitarixEnabled
+  readonly property bool guitarixAvailable: !!mic.guitarixAvailable
+  readonly property real guitarixGain: mic.guitarixGain === undefined ? 0.5 : mic.guitarixGain
+  readonly property string micChannel: mic.micChannel || "mono"
   readonly property real inLevel: mic.inLevel || 0
   readonly property real outLevel: mic.outLevel || 0
   readonly property int rate: mic.rate || 48000
@@ -59,6 +63,9 @@ Item {
   function toggleMuted() { return setMuted(!muted) }
   function setListen(value) { return setMic({ listen: !!value }) }
   function setSameForAll(value) { return setMic({ sameForAll: !!value }) }
+  function setGuitarixEnabled(value) { return setMic({ guitarixEnabled: !!value }) }
+  function setGuitarixGain(value) { return setMic({ guitarixGain: value }) }
+  function setMicChannel(value) { return setMic({ micChannel: value }) }
   function reset() { return send({ cmd: "micreset" }) }
   function refresh() { return send({ cmd: "get" }) }
   function saveUserPreset(key, name) {

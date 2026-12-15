@@ -88,6 +88,22 @@ Click a piano key to start a custom latch and add or remove allowed notes; use
 
 For feedback-free monitoring, use headphones before enabling **Mon**.
 
+### Mix Guitarix into the virtual mic
+
+Start Guitarix and select your guitar input in its usual routing. In the
+Microphone Effects panel, expand **Route** and choose the **Vocal** channel
+that carries your voice. For example, with a guitar on input 1 (left) and a
+vocal mic on input 2 (right), choose **Right**. This keeps the raw guitar out
+of the vocal effects. Use **Both** for the usual mono mix of the input device.
+
+Turn on **Guitarix → Mix** and adjust **Level**. The virtual mic combines
+Guitarix’s stereo output into mono and adds it after the vocal rack. Select
+**Microphone Effects** as the microphone in each app that should hear the mix.
+You can change vocal presets independently of the guitar level. When Guitarix
+closes, your voice continues, and the guitar rejoins when Guitarix reopens.
+**Mon** and the rack meters follow the vocal channel. Use Guitarix’s normal
+monitor output to hear the guitar locally. **Mute** silences both signals for apps.
+
 The daemon is also available from a terminal:
 
 ```bash
@@ -115,6 +131,10 @@ omarchy plugin validate .
 make -C daemon clean all
 ./install.sh
 ```
+
+Run `make -C daemon test-guitarix` to check the routing with synthetic voice
+and guitar tones. It starts a private PipeWire session and requires WirePlumber
+0.5 or later, Python 3, `dbus-run-session`, and the PipeWire JACK tools and headers.
 
 The QML plugin hot-reloads when developed from
 `~/.config/omarchy/plugins/whoiscalebbrown.mic-effects/`. The daemon and its

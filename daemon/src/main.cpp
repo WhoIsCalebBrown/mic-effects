@@ -251,6 +251,9 @@ struct Config {
   bool muted = false;
   bool listen = true;
   bool sameForAll = true;
+  bool guitarixEnabled = false;
+  float guitarixGain = 0.5f;
+  std::string micChannel = "mono";
   MicSettings settings;
   std::map<std::string, MicSettings> settingsBySource;
   struct UserPreset {
@@ -261,6 +264,19 @@ struct Config {
   // The daemon does not own that built-in list: the UI decides how to merge it.
   std::map<std::string, UserPreset> userPresets;
 };
+
+void readMixRouting(const json& value, Config& config) {
+  if (value.contains("guitarixEnabled") && value["guitarixEnabled"].is_boolean())
+    config.guitarixEnabled = value["guitarixEnabled"];
+  if (value.contains("guitarixGain") && value["guitarixGain"].is_number()) {
+    float gain = value["guitarixGain"].get<float>();
+    if (std::isfinite(gain)) config.guitarixGain = std::clamp(gain, 0.f, 1.f);
+  }
+  if (value.contains("micChannel")) {
+    const auto& channel = value["micChannel"];
+    if (channel == "mono" || channel == "left" || channel == "right") config.micChannel = channel;
+  }
+}
 
 bool validPresetKey(const std::string& key) {
   if (key.empty() || key.size() > 48) return false;
@@ -295,6 +311,7 @@ void loadConfig(Config& config) {
   if (!input) return;
   try {
     json value = json::parse(input);
+    readMixRouting(value, config);
     if (value.contains("label") && value["label"].is_string()) config.label = value["label"];
     if (value.contains("source") && value["source"].is_string()) config.source = value["source"];
     if (value.contains("resolved") && value["resolved"].is_string()) config.resolved = value["resolved"];
@@ -332,6 +349,8 @@ void saveConfig(const Config& config) {
     presets.push_back({{"key", key}, {"name", preset.name}, {"settings", settingsToJson(preset.settings)}});
   json value = {{"label", config.label}, {"source", config.source}, {"resolved", config.resolved},
                 {"muted", config.muted}, {"listen", config.listen}, {"sameForAll", config.sameForAll},
+                {"guitarixEnabled", config.guitarixEnabled}, {"guitarixGain", config.guitarixGain},
+                {"micChannel", config.micChannel},
                 {"settings", settingsToJson(config.settings)}, {"settingsBySource", bySource},
                 {"userPresets", presets}};
   std::string directory = config.path.substr(0, config.path.rfind('/'));
@@ -378,6 +397,8 @@ class Daemon {
       bool publish = dirty_.exchange(false);
       {
         std::lock_guard<std::mutex> guard(mutex_);
+        bool available = audio_.guitarixAvailable();
+        if (available != guitarixAvailable_) { guitarixAvailable_ = available; publish = true; }
         if (newStatus != status_) { status_ = newStatus; publish = true; }
         if (newHidden != hidden_) { hidden_ = std::move(newHidden); publish = true; }
         std::string selected = selectedSource();
@@ -422,6 +443,7 @@ class Daemon {
     audio_.setMuted(config_.muted);
     audio_.setListen(config_.listen && monitor_);
     audio_.setSource(config_.source);
+    audio_.setGuitarixMix(config_.guitarixEnabled, config_.guitarixGain, config_.micChannel);
     audio_.setSettings(effectiveSettings());
     lastSource_ = selectedSource();
     lastSettings_ = effectiveSettings();
@@ -445,6 +467,8 @@ class Daemon {
                 {"sources", sources}, {"wanted", config_.source}, {"status", status_},
                 {"active", audio_.active()}, {"consumers", audio_.consumers()}, {"capturing", audio_.capturing()},
                 {"muted", config_.muted}, {"listen", config_.listen}, {"listening", audio_.listening()},
+                {"guitarixEnabled", config_.guitarixEnabled}, {"guitarixGain", config_.guitarixGain},
+                {"micChannel", config_.micChannel}, {"guitarixAvailable", guitarixAvailable_},
                 {"inLevel", audio_.inLevel()}, {"outLevel", audio_.outLevel()}, {"rate", audio_.rate()},
                 {"playbackUnderrunSamples", audio_.playbackUnderrunSamples()},
                 {"hideAll", hidden_.all}, {"sameForAll", config_.sameForAll},
@@ -527,6 +551,7 @@ class Daemon {
     }
     if (command != "set" || !value.contains("mic") || !value["mic"].is_object()) return failure("unknown command");
     const json& mic = value["mic"];
+    readMixRouting(mic, config_);
     if (mic.contains("sameForAll") && mic["sameForAll"].is_boolean()) {
       bool same = mic["sameForAll"];
       if (!same && config_.sameForAll && !selectedSource().empty()) config_.settingsBySource[selectedSource()] = config_.settings;
@@ -555,6 +580,7 @@ class Daemon {
   std::set<int> meterClients_;
   bool monitor_ = false;
   bool restart_ = false;
+  bool guitarixAvailable_ = false;
   std::string status_ = "starting";
   HiddenMics hidden_;
   std::string lastSource_;

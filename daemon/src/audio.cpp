@@ -21,6 +21,7 @@ const char* dictGet(const spa_dict* d, const char* k) {
 
 struct AudioCallbacks {
   static void captureProcess(void* d) { static_cast<AudioEngine*>(d)->onCaptureProcess(); }
+  static void guitarProcess(void* d) { static_cast<AudioEngine*>(d)->onGuitarProcess(); }
   static void playbackProcess(void* d) { static_cast<AudioEngine*>(d)->onPlaybackProcess(); }
   static void listenProcess(void* d) { static_cast<AudioEngine*>(d)->onListenProcess(); }
   static void listenState(void* d, pw_stream_state o, pw_stream_state s, const char* e) { static_cast<AudioEngine*>(d)->onListenState((int)o, (int)s, e); }
@@ -28,6 +29,9 @@ struct AudioCallbacks {
   static void captureParam(void* d, uint32_t id, const spa_pod* p) { static_cast<AudioEngine*>(d)->onCaptureParam(id, p); }
   static void playbackParam(void* d, uint32_t id, const spa_pod* p) { static_cast<AudioEngine*>(d)->onPlaybackParam(id, p); }
   static void captureState(void* d, pw_stream_state o, pw_stream_state s, const char* e) { static_cast<AudioEngine*>(d)->onCaptureState((int)o, (int)s, e); }
+  static void guitarState(void* d, pw_stream_state o, pw_stream_state s, const char* e) { static_cast<AudioEngine*>(d)->onGuitarState((int)o, (int)s, e); }
+  static void guitarLinkRemoved(void* d) { static_cast<AudioEngine*>(d)->onGuitarLinkLost(nullptr); }
+  static void guitarLinkError(void* d, int, int, const char* e) { static_cast<AudioEngine*>(d)->onGuitarLinkLost(e); }
   static void playbackState(void* d, pw_stream_state o, pw_stream_state s, const char* e) { static_cast<AudioEngine*>(d)->onPlaybackState((int)o, (int)s, e); }
   static void coreError(void* d, uint32_t id, int seq, int res, const char* m) { static_cast<AudioEngine*>(d)->onCoreError(id, seq, res, m); }
   static void global(void* d, uint32_t id, uint32_t, const char* type, uint32_t, const spa_dict* props) {
@@ -69,6 +73,22 @@ static const pw_stream_events kPlaybackEvents = [] {
   return ev;
 }();
 
+static const pw_stream_events kGuitarEvents = [] {
+  pw_stream_events ev{};
+  ev.version = PW_VERSION_STREAM_EVENTS;
+  ev.state_changed = AudioCallbacks::guitarState;
+  ev.process = AudioCallbacks::guitarProcess;
+  return ev;
+}();
+
+static const pw_proxy_events kGuitarLinkEvents = [] {
+  pw_proxy_events ev{};
+  ev.version = PW_VERSION_PROXY_EVENTS;
+  ev.removed = AudioCallbacks::guitarLinkRemoved;
+  ev.error = AudioCallbacks::guitarLinkError;
+  return ev;
+}();
+
 static const pw_stream_events kListenEvents = [] {
   pw_stream_events ev{};
   ev.version = PW_VERSION_STREAM_EVENTS;
@@ -103,9 +123,13 @@ bool AudioEngine::startImpl(const std::string& label, std::string* err) {
   label_ = label;
   failed_ = false;
   ring_.reset();
+  guitarRing_.reset();
   work_.assign(1 << 14, 0.f);
+  guitarWork_.assign(1 << 14, 0.f);
+  guitarSourceWork_.assign(1 << 14, 0.f);
   ring_.arm(sourceReader_);
   ring_.arm(listenReader_);
+  guitarRing_.arm(guitarSourceReader_);
   pw_init(nullptr, nullptr);
   loop_ = pw_thread_loop_new("mic-effects-audio", nullptr);
   if (!loop_) { if (err) *err = "pw_thread_loop_new failed"; return false; }
@@ -163,6 +187,7 @@ void AudioEngine::stop() {
   if (loop_) pw_thread_loop_lock(loop_);
   closeListen();
   closeNudge();
+  closeGuitar();
   closeCapture();
   if (source_) { pw_stream_destroy(source_); source_ = nullptr; }
   if (sourceHook_) { delete sourceHook_; sourceHook_ = nullptr; }
@@ -180,11 +205,21 @@ void AudioEngine::stop() {
   consumers_ = 0;
   failed_ = false;
   // Retry timers describe a world that no longer exists after a teardown.
-  captureRetryAt_ = nudgeRetryAt_ = listenRetryAt_ = 0;
+  captureRetryAt_ = guitarRetryAt_ = guitarLinkRetryAt_ = nudgeRetryAt_ = listenRetryAt_ = 0;
   listenFails_ = 0;
   sourceDirty_ = false;
   captureLost_ = false;
   listenLost_ = false;
+  guitarLost_ = false;
+  guitarDirty_ = false;
+  guitarLinksLost_ = false;
+  guitarAvailable_ = false;
+  guitarNode_ = 0xffffffffu;
+  guitarCaptureNode_ = 0xffffffffu;
+  guitarOutputPorts_[0] = guitarOutputPorts_[1] = 0xffffffffu;
+  guitarInputPorts_[0] = guitarInputPorts_[1] = 0xffffffffu;
+  inputPortsByNode_.clear();
+  outputPortsByNode_.clear();
   { std::lock_guard<std::mutex> lk(mu_); sources_.clear(); links_.clear(); currentSource_.clear(); sourceNode_ = captureNode_ = 0xffffffffu; }
 }
 
@@ -214,7 +249,9 @@ bool AudioEngine::openCapture(std::string* err) {
   info.format = SPA_AUDIO_FORMAT_F32;
   info.rate = 48000;
   info.channels = 1;
-  info.position[0] = SPA_AUDIO_CHANNEL_MONO;
+  const int channel = micChannel_.load();
+  info.position[0] = channel == 1 ? SPA_AUDIO_CHANNEL_FL
+                                 : channel == 2 ? SPA_AUDIO_CHANNEL_FR : SPA_AUDIO_CHANNEL_MONO;
   const spa_pod* params[1] = { spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info) };
   int r = pw_stream_connect(capture_, PW_DIRECTION_INPUT, PW_ID_ANY,
                             (pw_stream_flags)(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS),
@@ -227,6 +264,109 @@ bool AudioEngine::openCapture(std::string* err) {
   proc_.setRate(procRate_.load());
   { std::lock_guard<std::mutex> lk(mu_); currentSource_ = target; }
   return true;
+}
+
+bool AudioEngine::openGuitar(std::string* err) {
+  if (guitar_) return true;
+  pw_properties* props = pw_properties_new(
+      PW_KEY_MEDIA_TYPE, "Audio",
+      PW_KEY_MEDIA_CATEGORY, "Capture",
+      PW_KEY_MEDIA_ROLE, "Communication",
+      PW_KEY_NODE_NAME, "mic-effects-guitar-input",
+      PW_KEY_NODE_DESCRIPTION, (label_ + " Guitarix input").c_str(),
+      PW_KEY_NODE_LINK_GROUP, "mic-effects",
+      "node.dont-fallback", "true",
+      nullptr);
+  guitar_ = pw_stream_new(core_, "Microphone Effects Guitarix input", props);
+  if (!guitar_) { if (err) *err = "Guitarix capture pw_stream_new failed"; return false; }
+  guitarHook_ = new spa_hook{};
+  pw_stream_add_listener(guitar_, guitarHook_, &kGuitarEvents, this);
+  uint8_t buffer[512];
+  spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof buffer);
+  spa_audio_info_raw info{};
+  // JACK's exposed DSP ports are planar float ports. Matching that layout lets
+  // us link them directly without asking session policy to find a target (the
+  // JACK duplex node has no media.class and is intentionally invisible to it).
+  info.format = SPA_AUDIO_FORMAT_F32P;
+  info.rate = 48000;
+  info.channels = 2;
+  info.position[0] = SPA_AUDIO_CHANNEL_FL;
+  info.position[1] = SPA_AUDIO_CHANNEL_FR;
+  const spa_pod* params[1] = { spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info) };
+  guitarRing_.arm(guitarSourceReader_);
+  guitarLost_ = false;
+  int r = pw_stream_connect(guitar_, PW_DIRECTION_INPUT, PW_ID_ANY,
+                            (pw_stream_flags)(PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS),
+                            params, 1);
+  if (r < 0) { if (err) *err = "Guitarix capture pw_stream_connect failed"; closeGuitar(); return false; }
+  return true;
+}
+
+void AudioEngine::closeGuitar() {
+  pw_stream* stream = guitar_;
+  unsigned captureNode = guitarCaptureNode_;
+  guitarCaptureNode_ = 0xffffffffu;
+  guitarInputPorts_[0] = guitarInputPorts_[1] = 0xffffffffu;
+  guitarStreaming_ = false;
+  guitarLost_ = false;
+  guitarLinksLost_ = false;
+  if (guitarHook_) {
+    spa_hook_remove(guitarHook_);
+    delete guitarHook_;
+    guitarHook_ = nullptr;
+  }
+  closeGuitarLinks();
+  if (captureNode != 0xffffffffu) inputPortsByNode_.erase(captureNode);
+  if (stream) pw_stream_destroy(stream);
+  // Keep guitar_ valid until destroy returns in case an RT process callback
+  // was already in flight when its listener was detached above.
+  guitar_ = nullptr;
+}
+
+void AudioEngine::closeGuitarLinks() {
+  for (int channel = 0; channel < 2; ++channel) {
+    if (guitarLinkHooks_[channel]) {
+      spa_hook_remove(guitarLinkHooks_[channel]);
+      delete guitarLinkHooks_[channel];
+      guitarLinkHooks_[channel] = nullptr;
+    }
+    pw_proxy*& link = guitarLinks_[channel];
+    if (link) { pw_proxy_destroy(link); link = nullptr; }
+  }
+}
+
+void AudioEngine::maybeLinkGuitar() {
+  if (!core_ || !guitar_ || guitarCaptureNode_ == 0xffffffffu) return;
+  const unsigned outputNode = guitarNode_.load();
+  if (outputNode == 0xffffffffu) return;
+  for (int channel = 0; channel < 2; ++channel) {
+    if (guitarLinks_[channel] || guitarOutputPorts_[channel] == 0xffffffffu ||
+        guitarInputPorts_[channel] == 0xffffffffu)
+      continue;
+    std::string outputNodeText = std::to_string(outputNode);
+    std::string inputNodeText = std::to_string(guitarCaptureNode_);
+    std::string outputPort = std::to_string(guitarOutputPorts_[channel]);
+    std::string inputPort = std::to_string(guitarInputPorts_[channel]);
+    pw_properties* props = pw_properties_new(
+        PW_KEY_LINK_OUTPUT_NODE, outputNodeText.c_str(),
+        PW_KEY_LINK_OUTPUT_PORT, outputPort.c_str(),
+        PW_KEY_LINK_INPUT_NODE, inputNodeText.c_str(),
+        PW_KEY_LINK_INPUT_PORT, inputPort.c_str(),
+        PW_KEY_OBJECT_LINGER, "false",
+        nullptr);
+    guitarLinks_[channel] = (pw_proxy*)pw_core_create_object(
+        core_, "link-factory", PW_TYPE_INTERFACE_Link, PW_VERSION_LINK,
+        &props->dict, 0);
+    pw_properties_free(props);
+    if (guitarLinks_[channel]) {
+      guitarLinkHooks_[channel] = new spa_hook{};
+      pw_proxy_add_listener(guitarLinks_[channel], guitarLinkHooks_[channel],
+                            &kGuitarLinkEvents, this);
+    } else {
+      fprintf(stderr, "mic-effects-server: could not link Guitarix output %d\n", channel + 1);
+      guitarDirty_ = true;
+    }
+  }
 }
 
 void AudioEngine::closeCapture() {
@@ -243,9 +383,10 @@ void AudioEngine::closeCapture() {
 }
 
 // "Listen to this microphone": a plain playback stream on the default sink fed
-// from the same ring the virtual source reads. It is deliberately not in the
+// from the processed-voice ring. Guitarix stays out because it already monitors
+// through the interface output. The stream is deliberately not in the
 // mic link group — it follows the speakers' clock, not the microphone's — so a
-// little drift is absorbed by the ring.
+// little drift is absorbed by the ring (see readRing).
 bool AudioEngine::openListen(std::string* err) {
   if (listen_) return true;
   pw_properties* props = pw_properties_new(
@@ -388,6 +529,46 @@ std::string AudioEngine::maintain(double now) {
     fprintf(stderr, "mic-effects-server: microphone open (%s)\n", cur.empty() ? "default source" : cur.c_str());
   }
 
+  // Guitarix is a separate post-DSP input. It follows app demand, but does
+  // not follow panel metering or local listening: Guitarix already monitors
+  // itself through the selected hardware output, so including it there would
+  // produce a delayed double. An absent Guitarix instance is harmless and is
+  // picked up when its final gx_head_fx node appears in the registry.
+  bool wantGuitar = guitarEnabled_.load() && guitarAvailable_.load() && active_.load() && !muted_.load();
+  bool guitarRetarget = guitarDirty_.exchange(false) || guitarLost_.exchange(false);
+  if (guitar_ && (!wantGuitar || guitarRetarget)) {
+    pw_thread_loop_lock(loop_);
+    closeGuitar();
+    pw_thread_loop_unlock(loop_);
+  }
+  if (wantGuitar && !guitar_ && now >= guitarRetryAt_) {
+    std::string err;
+    pw_thread_loop_lock(loop_);
+    bool ok = openGuitar(&err);
+    pw_thread_loop_unlock(loop_);
+    if (ok) {
+      guitarRetryAt_ = 0;
+      fprintf(stderr, "mic-effects-server: Guitarix post-effects mix connected\n");
+    } else {
+      guitarRetryAt_ = now + 2;
+      fprintf(stderr, "mic-effects-server: %s\n", err.c_str());
+    }
+  }
+  // A graph link can disappear independently of either node. Retry only the
+  // links, preserving the capture node and its now-materialised input ports.
+  if (guitar_ && guitarLinksLost_.load() && now >= guitarLinkRetryAt_) {
+    guitarLinksLost_ = false;
+    pw_thread_loop_lock(loop_);
+    closeGuitarLinks();
+    auto ports = inputPortsByNode_.find(guitarCaptureNode_);
+    if (ports != inputPortsByNode_.end()) {
+      guitarInputPorts_[0] = ports->second.first;
+      guitarInputPorts_[1] = ports->second.second;
+    }
+    maybeLinkGuitar();
+    pw_thread_loop_unlock(loop_);
+    guitarLinkRetryAt_ = now + 1;
+  }
   // Bluetooth: hold the headset profile open for as long as we read that mic.
   std::string bt;
   if (capture_) {
@@ -450,6 +631,13 @@ void AudioEngine::setSettings(const MicSettings& s) {
   pendingDirty_ = true;
 }
 
+void AudioEngine::setGuitarixMix(bool enabled, float gain, const std::string& micChannel) {
+  guitarGain_ = std::clamp(gain, 0.f, 1.f);
+  int channel = micChannel == "left" ? 1 : micChannel == "right" ? 2 : 0;
+  if (micChannel_.exchange(channel) != channel) sourceDirty_ = true;
+  if (guitarEnabled_.exchange(enabled) != enabled) guitarDirty_ = true;
+}
+
 void AudioEngine::setSource(const std::string& nodeName) {
   {
     std::lock_guard<std::mutex> lk(mu_);
@@ -489,10 +677,36 @@ void AudioEngine::onGlobal(unsigned id, const char* type, const spa_dict* props)
     updateLinks();
     return;
   }
+  if (type && strcmp(type, PW_TYPE_INTERFACE_Port) == 0) {
+    unsigned node = (unsigned)strtoul(dictGet(props, PW_KEY_NODE_ID), nullptr, 10);
+    unsigned port = (unsigned)strtoul(dictGet(props, PW_KEY_PORT_ID), nullptr, 10);
+    const char* direction = dictGet(props, PW_KEY_PORT_DIRECTION);
+    if (port < 2 && (strcmp(direction, "in") == 0 || strcmp(direction, "out") == 0)) {
+      auto& byNode = strcmp(direction, "in") == 0 ? inputPortsByNode_ : outputPortsByNode_;
+      auto [it, inserted] = byNode.try_emplace(node, std::make_pair(0xffffffffu, 0xffffffffu));
+      (port == 0 ? it->second.first : it->second.second) = id;
+      if (node == guitarNode_.load() && strcmp(direction, "out") == 0)
+        guitarOutputPorts_[port] = id;
+      if (node == guitarCaptureNode_ && strcmp(direction, "in") == 0)
+        guitarInputPorts_[port] = id;
+      maybeLinkGuitar();
+    }
+    return;
+  }
   if (!type || strcmp(type, PW_TYPE_INTERFACE_Node) != 0) return;
+  std::string name = dictGet(props, PW_KEY_NODE_NAME);
+  if (name == "gx_head_fx") {
+    guitarNode_ = id;
+    guitarAvailable_ = true;
+    guitarDirty_ = true;
+    auto ports = outputPortsByNode_.find(id);
+    if (ports != outputPortsByNode_.end()) {
+      guitarOutputPorts_[0] = ports->second.first;
+      guitarOutputPorts_[1] = ports->second.second;
+    }
+  }
   std::string cls = dictGet(props, PW_KEY_MEDIA_CLASS);
   if (cls != "Audio/Source" && cls != "Audio/Source/Virtual") return;
-  std::string name = dictGet(props, PW_KEY_NODE_NAME);
   if (name.rfind("mic-effects", 0) == 0 || name.rfind("camera-effects", 0) == 0) return; // virtual effects mics
   MicSourceInfo s;
   s.id = id;
@@ -507,6 +721,27 @@ void AudioEngine::onGlobal(unsigned id, const char* type, const spa_dict* props)
 }
 
 void AudioEngine::onGlobalRemove(unsigned id) {
+  auto removePort = [id](auto& byNode) {
+    for (auto it = byNode.begin(); it != byNode.end();) {
+      if (it->second.first == id) it->second.first = 0xffffffffu;
+      if (it->second.second == id) it->second.second = 0xffffffffu;
+      if (it->second.first == 0xffffffffu && it->second.second == 0xffffffffu)
+        it = byNode.erase(it);
+      else
+        ++it;
+    }
+  };
+  removePort(inputPortsByNode_);
+  removePort(outputPortsByNode_);
+  for (int channel = 0; channel < 2; ++channel) {
+    if (guitarInputPorts_[channel] == id) guitarInputPorts_[channel] = 0xffffffffu;
+    if (guitarOutputPorts_[channel] == id) guitarOutputPorts_[channel] = 0xffffffffu;
+  }
+  unsigned guitarNode = guitarNode_.load();
+  if (guitarNode == id && guitarNode_.compare_exchange_strong(guitarNode, 0xffffffffu)) {
+    guitarAvailable_ = false;
+    guitarDirty_ = true;
+  }
   std::lock_guard<std::mutex> lk(mu_);
   sources_.erase(id);
   if (links_.erase(id)) updateLinks();
@@ -585,6 +820,28 @@ void AudioEngine::onCaptureState(int old, int state, const char* error) {
   }
 }
 
+void AudioEngine::onGuitarState(int old, int state, const char* error) {
+  if (error) fprintf(stderr, "mic-effects-server: Guitarix input error: %s\n", error);
+  guitarStreaming_ = state == PW_STREAM_STATE_STREAMING;
+  if (guitar_ && state >= PW_STREAM_STATE_PAUSED) {
+    guitarCaptureNode_ = pw_stream_get_node_id(guitar_);
+    auto ports = inputPortsByNode_.find(guitarCaptureNode_);
+    if (ports != inputPortsByNode_.end()) {
+      guitarInputPorts_[0] = ports->second.first;
+      guitarInputPorts_[1] = ports->second.second;
+    }
+    maybeLinkGuitar();
+  }
+  if (state == PW_STREAM_STATE_ERROR ||
+      (state == PW_STREAM_STATE_UNCONNECTED && old > PW_STREAM_STATE_CONNECTING))
+    guitarLost_ = true;
+}
+
+void AudioEngine::onGuitarLinkLost(const char* error) {
+  if (error) fprintf(stderr, "mic-effects-server: Guitarix graph link error: %s\n", error);
+  guitarLinksLost_ = true;
+}
+
 void AudioEngine::onPlaybackParam(unsigned id, const void* param) {
   if (!param || id != SPA_PARAM_Format) return;
   spa_audio_info_raw info{};
@@ -633,12 +890,39 @@ void AudioEngine::onCaptureProcess() {
         wasMuted_ = false;
         proc_.process(work_.data(), n);
       }
-      // Append only: each reader trims its own backlog, so a reader
+      // Append only: each reader trims its own backlog (readRing), so a reader
       // that is not being called cannot drag the other one back.
       ring_.write(work_.data(), n);
     }
   }
   pw_stream_queue_buffer(capture_, pb);
+}
+
+// Real-time: Guitarix exposes a stereo final-effects node. Collapse it to the
+// mono format apps expect from the virtual microphone, then mix it with the
+// already-processed voice when a client reads the virtual microphone.
+void AudioEngine::onGuitarProcess() {
+  pw_buffer* pb = pw_stream_dequeue_buffer(guitar_);
+  if (!pb) return;
+  spa_buffer* buf = pb->buffer;
+  if (buf->n_datas >= 2 && buf->datas[0].data && buf->datas[0].chunk &&
+      buf->datas[1].data && buf->datas[1].chunk) {
+    spa_data& leftData = buf->datas[0];
+    spa_data& rightData = buf->datas[1];
+    uint32_t leftOff = std::min(leftData.chunk->offset, leftData.maxsize);
+    uint32_t rightOff = std::min(rightData.chunk->offset, rightData.maxsize);
+    uint32_t leftSize = std::min(leftData.chunk->size, leftData.maxsize - leftOff);
+    uint32_t rightSize = std::min(rightData.chunk->size, rightData.maxsize - rightOff);
+    int frames = (int)(std::min(leftSize, rightSize) / sizeof(float));
+    frames = std::min(frames, (int)guitarWork_.size());
+    const float* left = (const float*)((const uint8_t*)leftData.data + leftOff);
+    const float* right = (const float*)((const uint8_t*)rightData.data + rightOff);
+    if (frames > 0) {
+      for (int i = 0; i < frames; ++i) guitarWork_[i] = 0.5f * (left[i] + right[i]);
+      guitarRing_.write(guitarWork_.data(), frames);
+    }
+  }
+  pw_stream_queue_buffer(guitar_, pb);
 }
 
 // Real-time: fill the block apps read, from whatever the capture side left.
@@ -653,6 +937,15 @@ void AudioEngine::onPlaybackProcess() {
   if (d.chunk) {
     n = ring_.read(sourceReader_, (float*)d.data, n, true);  // the reader clamps; the chunk must say so
     const bool muted = muted_.load();
+    if (n > 0 && guitarStreaming_.load()) {
+      int guitarN = std::min(n, (int)guitarSourceWork_.size());
+      guitarRing_.read(guitarSourceReader_, guitarSourceWork_.data(), guitarN, false);
+      if (guitarEnabled_.load() && !muted) {
+        float gain = guitarGain_.load();
+        float* output = (float*)d.data;
+        for (int i = 0; i < guitarN; ++i) output[i] += guitarSourceWork_[i] * gain;
+      }
+    }
     // Master mute gates the published source immediately while maintain()
     // tears down the capture streams. Reading above still advances the rings,
     // so unmuting cannot replay audio buffered before the mute.
@@ -664,7 +957,7 @@ void AudioEngine::onPlaybackProcess() {
   pw_stream_queue_buffer(source_, pb);
 }
 
-// Real-time: the same block again, for the speakers, while "listen" is on.
+// Real-time: the processed voice alone, for the speakers, while "listen" is on.
 void AudioEngine::onListenProcess() {
   pw_buffer* pb = pw_stream_dequeue_buffer(listen_);
   if (!pb) return;
