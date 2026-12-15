@@ -3,6 +3,14 @@
 // Presets live beside the microphone panel so the console UI and the original
 // panel expose the same sound, rather than maintaining two divergent lists.
 var eq = [
+  { key: "studio", label: "Studio Smooth", bands: [
+    { type: "highpass", freq: 85, gain: 0, q: 0.707 },
+    { type: "lowshelf", freq: 150, gain: 1.5, q: 0.707 },
+    { type: "bell", freq: 330, gain: -4, q: 0.85 },
+    { type: "bell", freq: 3100, gain: 3.5, q: 0.85 },
+    { type: "bell", freq: 4800, gain: -2, q: 2.3 },
+    { type: "highshelf", freq: 7200, gain: 4, q: 0.707 }
+  ] },
   { key: "flat", label: "Flat", bands: [] },
   { key: "warm", label: "Warm", bands: [{ type: "lowshelf", freq: 250, gain: 4, q: 0.707 }, { type: "highshelf", freq: 6000, gain: -3, q: 0.707 }] },
   { key: "bright", label: "Bright", bands: [{ type: "lowshelf", freq: 150, gain: -2, q: 0.707 }, { type: "highshelf", freq: 4000, gain: 5, q: 0.707 }] },
@@ -31,10 +39,32 @@ var eq = [
   { key: "lofi", label: "Lo-Fi", bands: [{ type: "highpass", freq: 250, gain: 0, q: 0.8 }, { type: "lowpass", freq: 5500, gain: 0, q: 0.8 }, { type: "bell", freq: 900, gain: 4, q: 1.2 }] }
 ]
 
+function studio(vocal) {
+  var s = {
+    studioMode: true, highPass: false, voiceIsolation: true, voiceIsolationIntensity: 0.965,
+    eqPreset: "studio", autoLevel: true, autoLevelRatio: 0.375, autoLevelThreshold: 0.79162,
+    // -25 dB after the compressor's 17 dB of make-up = -42 dB before it.
+    noiseGate: true, noiseGateIntensity: 35 / 45, deEsser: true, deEsserIntensity: 0.5,
+    limiter: true, limiterBoost: 1.1 / 18, limiterCeiling: 10 / 12,
+    chain: ["nr", "eq", "comp", "gate", "deess", "pitch", "fx", "verb", "hum", "hpf", "limit"]
+  }
+  if (vocal) {
+    s.autoTune = true; s.autoTuneAmount = 1; s.autoTuneSpeed = 0.98; s.autoTuneScale = "minor"
+    s.doubler = true; s.doublerMix = 0.29
+    s.tape = true; s.tapeMix = 0.18
+    s.longDelay = true; s.longDelayMix = 0.22; s.longDelayFeedback = 0.38; s.longDelayTone = 0.36
+    s.space = "hall"; s.spaceSize = 0.72; s.spaceDecay = 0.68; s.spaceMix = 0.43
+    s.spacePreDelay = 0.26; s.spaceLowCut = 0.24; s.spaceTone = 0.44
+  }
+  return s
+}
+
 var mic = [
   { key: "clean", label: "Clean", set: { voiceIsolation: false, noiseGate: false, autoLevel: false, deEsser: false, humFilter: false, highPass: true, eqPreset: "flat", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
   { key: "voice", label: "Voice", set: { voiceIsolation: true, voiceIsolationIntensity: 0.6, noiseGate: false, autoLevel: false, deEsser: false, humFilter: false, highPass: true, eqPreset: "flat", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
   { key: "meeting", label: "Meeting", set: { voiceIsolation: true, voiceIsolationIntensity: 0.7, noiseGate: true, noiseGateIntensity: 0.55, autoLevel: true, autoLevelIntensity: 0.6, autoLevelRatio: 0.6, autoLevelThreshold: 0.6, deEsser: true, deEsserIntensity: 0.5, humFilter: false, highPass: true, eqPreset: "clarity", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
+  { key: "studio-smooth", label: "Studio Smooth", set: studio(false) },
+  { key: "night-flight", label: "Night Flight", set: studio(true) },
   { key: "podcast", label: "Podcast", set: { voiceIsolation: true, voiceIsolationIntensity: 0.4, noiseGate: false, autoLevel: true, autoLevelIntensity: 0.5, autoLevelRatio: 0.5, autoLevelThreshold: 0.5, deEsser: true, deEsserIntensity: 0.6, humFilter: false, highPass: true, eqPreset: "podcast", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
   { key: "tunedtrap", label: "Tuned Trap", set: { voiceIsolation: false, noiseGate: false, autoLevel: true, autoLevelIntensity: 0.70, autoLevelRatio: 0.70, autoLevelThreshold: 0.70, compMix: 0.90, glueComp: true, glueCompIntensity: 0.42, deEsser: true, deEsserIntensity: 0.65, humFilter: false, highPass: true, eqPreset: "tunedtrap", chain: ["hpf", "nr", "gate", "deess", "pitch", "comp", "eq", "fx", "verb", "hum", "limit"], voice: "none", tape: true, tapeMix: 0.25, ringMod: false, megaphone: false, space: "hall", spaceSize: 0.58, spaceDecay: 0.68, spaceTone: 0.42, spacePreDelay: 0.20, spaceDiffusion: 0.72, spaceLowCut: 0.20, spaceModRate: 0.30, spaceModDepth: 0.06, spaceMix: 0.78, autoTune: true, autoTuneSpeed: 0.92, autoTuneAmount: 0.92, autoTuneScale: "minor", pitch: 0, formant: 0, doubler: true, doublerMix: 0.26, pitchMix: 1.0 } }
 ]

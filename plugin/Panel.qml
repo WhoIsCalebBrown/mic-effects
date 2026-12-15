@@ -102,7 +102,7 @@ Panel {
   // using rather than a decoration.
   function gateThresholdDb(t) { return -60 + 45 * t }
   function compRatio(t) { return 2 + 4 * t }
-  function compThresholdDb(t) { return -14 - 18 * t }
+  function compThresholdDb(t) { return -14 - (m.studioMode ? 34 : 18) * t }
   function retuneMs(t) { return 200 * Math.pow(0.01, t) }
   function limiterBoostDb(t) { return 18 * t }
   function limiterCeilingDb(t) { return -12 + 12 * t }
@@ -464,7 +464,7 @@ Panel {
   // Tape, a doubler, delays, or an old tuning key from a previous Trap setup.
   function micPresetBase() {
     return {
-      voiceIsolation: false, voiceIsolationIntensity: 0.6,
+      studioMode: false, voiceIsolation: false, voiceIsolationIntensity: 0.6,
       noiseGate: false, noiseGateIntensity: 0.55,
       autoLevel: false, autoLevelIntensity: 0.6, autoLevelRatio: 0.6, autoLevelThreshold: 0.6,
       glueComp: false, glueCompIntensity: 0.4,
@@ -947,8 +947,13 @@ Panel {
     id: nrUnit
     Column {
       spacing: Style.space(8)
-      Push { text: "Engage"; on: !!root.m.voiceIsolation; enabled: !!root.svc
-             onClicked: root.set("voiceIsolation", !root.m.voiceIsolation) }
+      Row {
+        spacing: Style.space(4)
+        Push { text: "Engage"; on: !!root.m.voiceIsolation; enabled: !!root.svc
+               onClicked: root.set("voiceIsolation", !root.m.voiceIsolation) }
+        Push { text: "Studio"; on: !!root.m.studioMode; enabled: !!root.svc
+               onClicked: root.set("studioMode", !root.m.studioMode) }
+      }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
         Knob {
@@ -958,14 +963,14 @@ Panel {
           onReleased: function(v) { root.set("voiceIsolationIntensity", v) }
         }
       }
-      Eng { text: "Adds about 40 ms of delay"; tracking: 0.06 }
+      Eng { text: root.m.studioMode ? "RNNoise · Studio dynamics" : "Adds about 40 ms of delay"; tracking: 0.06 }
     }
   }
   Component {
     id: gateUnit
     Column {
       spacing: Style.space(8)
-      Push { text: "Engage"; on: !!root.m.noiseGate; enabled: !!root.svc
+      Push { text: root.m.studioMode ? "Expand" : "Engage"; on: !!root.m.noiseGate; enabled: !!root.svc
              onClicked: root.set("noiseGate", !root.m.noiseGate) }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -1005,7 +1010,7 @@ Panel {
           label: "Thresh"; defaultValue: 0.6
           value: root.num("autoLevelThreshold", root.num("autoLevelIntensity", 0.6))
           readout: Math.round(root.compThresholdDb(live)) + " dB"
-          inputMin: -14; inputMax: -32; inputUnit: "dB"
+          inputMin: -14; inputMax: root.m.studioMode ? -48 : -32; inputUnit: "dB"
           onReleased: function(v) { root.set("autoLevelThreshold", v) }
         }
         Knob {
@@ -1073,7 +1078,7 @@ Panel {
         Knob {
           label: "Amount"; defaultValue: 0.5
           value: root.num("deEsserIntensity", 0.5)
-          readout: Math.round(live * 100) + "%"
+          readout: root.m.studioMode ? (live * 9).toFixed(1) + " dB" : Math.round(live * 100) + "%"
           onReleased: function(v) { root.set("deEsserIntensity", v) }
         }
       }

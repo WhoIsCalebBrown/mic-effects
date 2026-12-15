@@ -1,4 +1,5 @@
 #pragma once
+#include "studio.hpp"
 #include <algorithm>
 #include <atomic>
 #include <string>
@@ -45,6 +46,7 @@ struct EqBand {
 enum MicStage { StHpf, StHum, StNr, StGate, StComp, StDeEss, StEq, StPitch, StFx, StVerb, StLimit, StCount };
 
 struct MicSettings {
+  bool studioMode = false;
   bool enabled = true;                 // master switch; off = plain mic (volume still applies)
   bool voiceIsolation = false;         // spectral noise suppression (fans, keyboards, street)
   float voiceIsolationIntensity = 0.6f;
@@ -128,7 +130,7 @@ struct MicSettings {
   std::vector<std::string> autoTuneNotes;
 
   bool operator==(const MicSettings& o) const {
-    return enabled == o.enabled && voiceIsolation == o.voiceIsolation && voiceIsolationIntensity == o.voiceIsolationIntensity &&
+    return studioMode == o.studioMode && enabled == o.enabled && voiceIsolation == o.voiceIsolation && voiceIsolationIntensity == o.voiceIsolationIntensity &&
            noiseGate == o.noiseGate && noiseGateIntensity == o.noiseGateIntensity && autoLevel == o.autoLevel &&
            autoLevelIntensity == o.autoLevelIntensity && autoLevelRatio == o.autoLevelRatio &&
            autoLevelThreshold == o.autoLevelThreshold && glueComp == o.glueComp && glueCompIntensity == o.glueCompIntensity &&
@@ -394,6 +396,8 @@ private:
   // to know which country's wiring their buzz comes from.
   static constexpr int kHum = 4;
   Biquad hum_[kHum];
+  StudioDynamics studio_;
+  StudioDeEsser studioEss_;
   SpectralDenoise denoise_;
   FormantShifter formant_;
   PitchTracker tracker_;
