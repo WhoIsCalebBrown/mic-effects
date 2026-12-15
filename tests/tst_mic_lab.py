@@ -35,8 +35,9 @@ class LabTests(unittest.TestCase):
 
     def test_capture_command_is_stdout_raw_and_validates_source(self):
         import argparse
-        cmd = lab.capture_command('/usr/bin/pw-record', argparse.Namespace(source='alsa_input.test', channel='mono'))
+        cmd = lab.capture_command('/usr/bin/pw-record', argparse.Namespace(source='alsa_input.test', channel='mono', seconds=10))
         self.assertIn('--raw', cmd)
+        self.assertEqual(cmd[cmd.index('--sample-count')+1], '480000')
         self.assertEqual(cmd[-1], '-')
         for source in ('mic-effects', 'alsa_output.monitor'):
             with self.assertRaises(ValueError): lab.validate_source(source)
