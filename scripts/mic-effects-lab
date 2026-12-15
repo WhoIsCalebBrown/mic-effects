@@ -13,7 +13,7 @@ def validate_source(source):
 def capture_command(recorder, args):
     validate_source(args.source)
     if pathlib.Path(recorder).name == 'pw-record':
-        return [recorder, '--raw', '--rate', str(RATE), '--channels', '2', '--format', 'f32', '--target', args.source, '-']
+        return [recorder, '--raw', '--sample-count', str(args.seconds * RATE), '--rate', str(RATE), '--channels', '2', '--format', 'f32', '--target', args.source, '-']
     return [recorder, '--rate='+str(RATE), '--channels=2', '--format=float32le', '--device', args.source]
 
 def play_command(player):
@@ -141,13 +141,15 @@ def capture(args):
         except subprocess.TimeoutExpired: proc.kill(); proc.wait()
         raise SystemExit(1)
     signal.signal(signal.SIGTERM, cancel)
-    try: out,err=proc.communicate(timeout=args.seconds)
+    try: out,err=proc.communicate(timeout=args.seconds+3)
     except subprocess.TimeoutExpired:
-        proc.send_signal(signal.SIGINT)
-        try: out,err=proc.communicate(timeout=3)
-        except subprocess.TimeoutExpired: proc.kill(); out,err=proc.communicate()
-    if proc.returncode not in (0,-signal.SIGINT,128+signal.SIGINT): raise RuntimeError('pw-record failed: '+err.decode(errors='replace').strip())
-    if len(out)<RATE*4: raise RuntimeError('capture returned no usable audio')
+        proc.kill(); proc.communicate()
+        raise RuntimeError('capture timed out')
+    # pw-record can exit 1 after writing exactly the requested raw frames
+    # to stdout. Accept that only with no diagnostic and a complete take.
+    if len(out) != args.seconds * RATE * 2 * 4 or (proc.returncode and
+            not (proc.returncode == 1 and not err.strip())):
+        raise RuntimeError('incomplete capture or pw-record error: '+err.decode(errors='replace').strip())
     raw=array.array('f'); raw.frombytes(out[:len(out)//4*4])
     if sys.byteorder!='little': raw.byteswap()
     mono=stereo_to_mono(raw,args.channel)
