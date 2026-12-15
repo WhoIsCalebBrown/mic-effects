@@ -1,11 +1,13 @@
 import QtQuick
 import QtQuick.Controls
+import Qt.labs.settings
 import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Presets.js" as Presets
+import "PresetState.js" as PresetState
 
 // Bar icon + popup for Microphone Effects, drawn as a rack
 // of console units rather than a settings list.
@@ -20,7 +22,14 @@ Panel {
   moduleName: "whoiscalebbrown.mic-effects"
   ipcTarget: "whoiscalebbrown.mic-effects"
 
-  readonly property var svc: bar && bar.shell ? bar.shell.serviceFor("whoiscalebbrown.mic-effects") : null
+  readonly property var hosted: bar && bar.shell && typeof bar.shell.serviceFor === "function"
+                               ? bar.shell.serviceFor(moduleName) : null
+  Loader {
+    id: bridge
+    active: !root.hosted
+    sourceComponent: Component { Service { passive: true } }
+  }
+  readonly property var svc: hosted || bridge.item
   readonly property var m: svc ? svc.settings : ({})
   readonly property bool connected: svc ? svc.connected : false
   readonly property bool muted: svc ? svc.muted : false
@@ -38,6 +47,11 @@ Panel {
   function close() { controller.hide() }
   function userClose() { controller.hide() }
   function toggle() { opened ? userClose() : open() }
+  function pitchNote(hz) {
+    if (!(hz > 0)) return "—"
+    var names = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+    return names[((Math.round(69 + 12 * Math.log(hz / 440) / Math.LN2) % 12) + 12) % 12]
+  }
 
   // ---- palette -----------------------------------------------------------
   readonly property color fg: bar ? bar.foreground : Commons.Color.foreground
@@ -78,8 +92,8 @@ Panel {
     if (id === "comp") return !!s.autoLevel
     if (id === "deess") return !!s.deEsser
     if (id === "eq") return !!(s.eq && s.eq.length)
-    if (id === "pitch") return !!(s.autoTune || s.pitch || s.formant || s.doubler)
-    if (id === "fx") return !!(s.tape || s.ringMod || s.megaphone)
+    if (id === "pitch") return !!(s.autoTune || s.pitch || s.formant || s.doubler || s.harmony)
+    if (id === "fx") return !!(s.tape || s.ringMod || s.megaphone || s.vocoder)
     if (id === "verb") return !!((s.space && s.space !== "none") || s.slapDelay || s.longDelay)
     if (id === "limit") return !!s.limiter
     return false
@@ -108,7 +122,12 @@ Panel {
   function limiterCeilingDb(t) { return -12 + 12 * t }
   function limiterReleaseMs(t) { return 20 + 280 * t }
   function num(key, fallback) { var v = m ? m[key] : undefined; return v === undefined ? fallback : v }
-  function set(key, value) { if (svc) svc.setSetting(key, value) }
+  function set(key, value) {
+    if (svc) {
+      if (!PresetState.equalValue(m[key], value)) rememberPresetState()
+      svc.setSetting(key, value)
+    }
+  }
   function sourceLabel(source) {
     if (!source) return "Microphone"
     var label = String(source.description || source.name || "Microphone")
@@ -354,8 +373,8 @@ Panel {
   }
 
   // ---- presets ----------------------------------------------------------
-  readonly property var eqPresets: Presets.eq
-  readonly property var micPresets: Presets.mic
+  readonly property var eqPresets: svc && svc.catalog ? svc.catalog.eq : Presets.eq
+  readonly property var micPresets: svc && svc.catalog ? svc.catalog.mic : Presets.mic
   // Meter updates replace the service's state object several times per second.
   // Keep the ComboBox model stable unless the saved presets actually change.
   readonly property string userPresetsKey: JSON.stringify(svc ? svc.userPresets : [])
@@ -367,18 +386,69 @@ Panel {
       for (var j = 0; j < userPresets.length; j++)
         if (userPresets[j].key === factory.key) { override = userPresets[j]; break }
       out.push({ key: factory.key, label: override ? override.name : factory.label,
+                 description: micPresetDescription(factory.key), favourite: presetPrefs.favourites.indexOf(factory.key) >= 0,
                  user: !!override, builtin: true, settings: override ? override.settings : null,
                  factory: factory })
       used[factory.key] = true
     }
     for (var k = 0; k < userPresets.length; k++) {
       var custom = userPresets[k]
-      if (!used[custom.key]) out.push({ key: custom.key, label: custom.name, user: true,
+      if (!used[custom.key]) out.push({ key: custom.key, label: custom.name, description: "Saved microphone settings", favourite: presetPrefs.favourites.indexOf(custom.key) >= 0, user: true,
                                        builtin: false, settings: custom.settings, factory: null })
+    }
+    return PresetState.favouritesFirst(out, presetPrefs.favourites)
+  }
+  readonly property var livePresetCandidates: {
+    var out = []
+    for (var i = 0; i < micPresets.length; i++) {
+      var p = micPresets[i], snapshot = micPresetBase()
+      for (var key in p.set) if (key !== "eqPreset") snapshot[key] = p.set[key]
+      var bands = eqPresetBands(p.set.eqPreset) || []
+      snapshot.eq = []
+      for (var j = 0; j < bands.length; j++)
+        snapshot.eq.push({ on: true, type: bands[j].type, freq: bands[j].freq, gain: bands[j].gain, q: bands[j].q })
+      snapshot.enabled = true
+      out.push({ key: p.key, set: snapshot })
     }
     return out
   }
+  readonly property string liveSettingsKey: JSON.stringify(m || ({}))
+  readonly property string livePresetMatch: PresetState.match(livePresetCandidates, svc ? svc.userPresets : [], m)
+  onLiveSettingsKeyChanged: {
+    // Reflect daemon state on popup reopen and after changes made elsewhere.
+    if (livePresetMatch && livePresetMatch !== selectedMicPresetKey) selectedMicPresetKey = livePresetMatch
+  }
+  onLivePresetMatchChanged: {
+    if (livePresetMatch && livePresetMatch !== selectedMicPresetKey) selectedMicPresetKey = livePresetMatch
+  }
   property string selectedMicPresetKey: ""
+  Settings { id: presetPrefs; category: "MicrophoneEffects"; property var favourites: [] }
+  function toggleFavourite(key) {
+    var current = Array.isArray(presetPrefs.favourites) ? presetPrefs.favourites : []
+    var next = current.slice(), i = next.indexOf(key)
+    if (i >= 0) next.splice(i, 1); else next.push(key)
+    presetPrefs.favourites = next
+  }
+  function micPresetDescription(key) {
+    var descriptions = ({ clean: "Natural input with no added processing", voice: "Clear voice with light isolation", meeting: "Speech clarity for calls", "studio-smooth": "Polished studio voice", "night-flight": "Tuned vocal with space and delay", podcast: "Close, consistent spoken voice", tunedtrap: "Tuned vocal with rhythmic effects" })
+    return descriptions[key] || "Factory microphone preset"
+  }
+  property string presetSearch: ""
+  property var presetUndo: []
+  property var presetRedo: []
+  readonly property bool presetModified: !!selectedMicPresetKey && livePresetMatch !== selectedMicPresetKey
+  function rememberPresetState() {
+    if (svc && svc.settings) { presetUndo = PresetState.pushHistory(presetUndo, svc.settings); presetRedo = [] }
+  }
+  function restorePresetHistory(from, to) {
+    if (!svc || !from.length) return
+    to = PresetState.pushHistory(to, svc.settings || ({}))
+    var snap = from[0]
+    if (!svc.setSettings(snap)) return
+    if (from === presetUndo) { presetUndo = from.slice(1); presetRedo = to }
+    else { presetRedo = from.slice(1); presetUndo = to }
+  }
+  readonly property var visibleChannelPresets: PresetState.filter(channelPresets, presetSearch)
   property string presetNameDraft: "My preset"
   property bool presetEditorOpen: false
   property string presetEditMode: "new"
@@ -403,9 +473,9 @@ Panel {
     if (!presetNameDraft.trim().length) return
     if (presetEditMode === "rename") {
       if (!svc || !selectedPresetIsUser()) return
-      svc.renameUserPreset(selectedMicPresetKey, presetNameDraft.trim())
+      if (!svc.renameUserPreset(selectedMicPresetKey, presetNameDraft.trim())) return
     }
-    else saveNewPreset()
+    else if (!saveNewPreset()) return
     presetEditorOpen = false
   }
   function factoryPreset(key) {
@@ -457,6 +527,7 @@ Panel {
     for (var i = 0; i < bands.length; i++)
       next.push({ on: true, type: bands[i].type, freq: bands[i].freq, gain: bands[i].gain, q: bands[i].q })
     eqSel = 0
+    rememberPresetState()
     svc.setSetting("eq", next)
   }
   // Channel presets are complete snapshots of the effects rack.  Starting
@@ -467,14 +538,24 @@ Panel {
       studioMode: false, voiceIsolation: false, voiceIsolationIntensity: 0.6,
       noiseGate: false, noiseGateIntensity: 0.55,
       autoLevel: false, autoLevelIntensity: 0.6, autoLevelRatio: 0.6, autoLevelThreshold: 0.6,
+      compRatio: 0, compAttack: 1.25, compRelease: 37.5, compKnee: 9.54242, compAutoMakeup: true, compMakeupDb: 0, compPeak: false,
+      nrAlgorithm: "auto",
       glueComp: false, glueCompIntensity: 0.4,
       limiter: false, limiterBoost: 1 / 3, limiterCeiling: 11 / 12, limiterRelease: 3 / 14,
-      deEsser: false, deEsserIntensity: 0.5, highPass: true, humFilter: false,
-      chain: [], voice: "none", tape: false, tapeMix: 0.45, ringMod: false, ringModMix: 1.0, megaphone: false, megaphoneMix: 1.0,
-      // The song key and any latched notes are user choices, not channel-preset
-      // choices. Keep them when changing presets; Tuned Trap below selects a
-      // useful scale but never changes the notes they chose for the song.
+      truePeak: false, feedbackGuard: true,
+      deEsser: false, deEsserIntensity: 0.5, deEsserCenter: 5200, deEsserBandwidth: 4000, deEsserSensitivity: 0.5, highPass: true, humFilter: false,
+      speechAssist: false, keySuppression: false, floorAdapt: false,
+      enabled: true, eq: [], chain: [], voice: "none", tape: false, tapeMix: 0.45, ringMod: false, ringModMix: 1.0, megaphone: false, megaphoneMix: 1.0, vocoder: false, vocoderMix: 0.8,
+      enhance: false, enhanceAmount: 0.5,
+      enhanceDynamicEq: false, enhanceDynamicEqAmount: 0.5,
+      enhanceDePlosive: false, enhanceDePlosiveAmount: 0.5,
+      enhanceDeClick: false, enhanceDeClickAmount: 0.5,
+      enhanceExciter: false, enhanceExciterAmount: 0.35,
+      enhanceRoomTail: false, enhanceRoomTailAmount: 0.4,
+      // Explicit defaults prevent pitch settings from leaking between presets.
       autoTune: false, autoTuneSpeed: 0.5, autoTuneAmount: 1.0,
+      autoTuneHumanize: 0, autoTuneVibrato: 0, harmony: false, harmonyMix: 0.2,
+      autoTuneScale: "chromatic", // Keep song key and latched notes across presets.
       pitch: 0, formant: 0, doubler: false, doublerMix: 0.35, compMix: 1.0, pitchMix: 1.0,
       space: "none", spaceSize: 0.5, spaceDecay: 0.5, spaceTone: 0.5, spacePreDelay: 0, spaceDiffusion: 0.5, spaceLowCut: 0, spaceModRate: 0.5, spaceModDepth: 0, spaceMix: 1.0,
       slapDelay: false, slapDelayMix: 0.18, slapDelayTime: 0.4,
@@ -485,13 +566,12 @@ Panel {
     if (!svc) return
     var chosen = channelPreset(key)
     if (!chosen) return
-    selectedMicPresetKey = key
-    presetNameDraft = chosen.label
+    rememberPresetState()
     if (chosen.user) {
+      if (!svc.setSettings(chosen.settings)) return
       setTuneSelection(chosen.settings.autoTuneNotes ? chosen.settings.autoTuneNotes.slice() : [])
       tuneKeySelection = chosen.settings.autoTuneKey || "c"
       tuneScaleSelection = chosen.settings.autoTuneScale || "chromatic"
-      svc.setSettings(chosen.settings)
       eqSel = 0
       return
     }
@@ -509,25 +589,24 @@ Panel {
         patch.eq.push({ on: true, type: bands[j].type, freq: bands[j].freq, gain: bands[j].gain, q: bands[j].q })
       patch.enabled = true
       if (patch.autoTuneScale !== undefined) tuneScaleSelection = patch.autoTuneScale
-      svc.setSettings(patch)
+      if (!svc.setSettings(patch)) return false
       eqSel = 0
-      return
+      return true
     }
   }
   function saveSelectedPreset() {
     if (!svc || !selectedMicPresetKey) return
     var name = presetNameDraft.trim()
     if (!name.length) return
-    svc.saveUserPreset(selectedMicPresetKey, name)
+    return svc.saveUserPreset(selectedMicPresetKey, name)
   }
   function saveNewPreset() {
     if (!svc) return
     var name = presetNameDraft.trim()
     if (!name.length) name = "My preset"
     var key = "user-" + Date.now()
-    selectedMicPresetKey = key
-    presetNameDraft = name
-    svc.saveUserPreset(key, name)
+    if (!svc.saveUserPreset(key, name)) return false
+    return true
   }
   function removeSelectedPreset() {
     if (!svc || !selectedPresetIsUser()) return
@@ -866,6 +945,7 @@ Panel {
     if (!svc || i < 0 || i >= eqBands.length) return
     var out = JSON.parse(JSON.stringify(eqBands))
     out[i][key] = value
+    rememberPresetState()
     svc.setSetting("eq", out)
   }
   function eqAdd() {
@@ -873,6 +953,7 @@ Panel {
     var out = JSON.parse(JSON.stringify(eqBands))
     out.push({ on: true, type: "bell", freq: 1000, gain: 0, q: 0.707 })
     eqSel = out.length - 1
+    rememberPresetState()
     svc.setSetting("eq", out)
   }
   function eqRemove(i) {
@@ -880,6 +961,7 @@ Panel {
     var out = JSON.parse(JSON.stringify(eqBands))
     out.splice(i, 1)
     if (eqSel >= out.length) eqSel = Math.max(0, out.length - 1)
+    rememberPresetState()
     svc.setSetting("eq", out)
   }
   // RBJ cookbook, transcribed from Biquad:: in mic.cpp — including the fixed
@@ -953,6 +1035,8 @@ Panel {
                onClicked: root.set("voiceIsolation", !root.m.voiceIsolation) }
         Push { text: "Studio"; on: !!root.m.studioMode; enabled: !!root.svc
                onClicked: root.set("studioMode", !root.m.studioMode) }
+        Push { text: root.num("nrAlgorithm", "auto"); enabled: !!root.svc
+               onClicked: { var a = root.num("nrAlgorithm", "auto"); root.set("nrAlgorithm", a === "auto" ? "classic" : a === "classic" ? "rnnoise" : a === "rnnoise" ? "off" : "auto") } }
       }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -963,7 +1047,13 @@ Panel {
           onReleased: function(v) { root.set("voiceIsolationIntensity", v) }
         }
       }
-      Eng { text: root.m.studioMode ? "RNNoise · Studio dynamics" : "Adds about 40 ms of delay"; tracking: 0.06 }
+      Eng { text: !root.m.voiceIsolation || root.m.nrAlgorithm === "off" ? "NR bypassed" : root.svc.mic.processingFallback ? "Classic fallback" : root.m.nrAlgorithm === "rnnoise" || (root.m.studioMode && root.m.nrAlgorithm !== "classic") ? "RNNoise · 30 ms" : "Classic · 43 ms"; tracking: 0.06 }
+      Row {
+        spacing: Style.space(4)
+        Push { text: "Speech"; on: !!root.m.speechAssist; enabled: !!root.svc; onClicked: root.set("speechAssist", !root.m.speechAssist) }
+        Push { text: "Keys"; on: !!root.m.keySuppression; enabled: !!root.svc; onClicked: root.set("keySuppression", !root.m.keySuppression) }
+        Push { text: "Floor"; on: !!root.m.floorAdapt; enabled: !!root.svc; onClicked: root.set("floorAdapt", !root.m.floorAdapt) }
+      }
     }
   }
   Component {
@@ -1000,11 +1090,12 @@ Panel {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Style.space(4)
         Knob {
-          label: "Ratio"; defaultValue: 0.6
-          value: root.num("autoLevelRatio", root.num("autoLevelIntensity", 0.6))
-          readout: root.compRatio(live).toFixed(1) + ":1"
-          inputMin: 2; inputMax: 6; inputDecimals: 1; inputUnit: ":1"
-          onReleased: function(v) { root.set("autoLevelRatio", v) }
+          label: "Ratio"; defaultValue: root.m.studioMode ? 3.4 / 19 : 0.6
+          readonly property real legacyRatio: root.num("autoLevelRatio", 0.6)
+          value: root.m.studioMode ? ((root.m.compRatio || root.compRatio(legacyRatio)) - 1) / 19 : legacyRatio
+          readout: (root.m.studioMode ? 1 + 19 * live : root.compRatio(live)).toFixed(1) + ":1"
+          inputMin: root.m.studioMode ? 1 : 2; inputMax: root.m.studioMode ? 20 : 6; inputDecimals: 1; inputUnit: ":1"
+          onReleased: function(v) { if (root.m.studioMode) root.set("compRatio", 1 + 19 * v); else root.set("autoLevelRatio", v) }
         }
         Knob {
           label: "Thresh"; defaultValue: 0.6
@@ -1030,6 +1121,22 @@ Panel {
           onReleased: function(v) { root.set("glueCompIntensity", v) }
         }
       }
+      Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        spacing: Style.space(4)
+        visible: !!root.m.studioMode
+        Knob { label: "Attack"; defaultValue: 1.15 / 99.9; value: (root.num("compAttack", 1.25)-.1)/99.9; readout: root.num("compAttack", 1.25).toFixed(2)+" ms"; inputMin: .1; inputMax: 100; inputUnit: "ms"; onReleased: function(v) { root.set("compAttack", .1+99.9*v) } }
+        Knob { label: "Release"; defaultValue: 27.5/990; value: (root.num("compRelease", 37.5)-10)/990; readout: Math.round(root.num("compRelease", 37.5))+" ms"; inputMin: 10; inputMax: 1000; inputUnit: "ms"; onReleased: function(v) { root.set("compRelease", 10+990*v) } }
+        Knob { label: "Knee"; defaultValue: 9.54242/12; value: root.num("compKnee", 9.54242)/12; readout: root.num("compKnee", 9.54242).toFixed(1)+" dB"; inputMin: 0; inputMax: 12; inputUnit: "dB"; onReleased: function(v) { root.set("compKnee", 12*v) } }
+      }
+      Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        spacing: Style.space(4)
+        visible: !!root.m.studioMode
+        Push { text: root.num("compAutoMakeup", true) ? "Auto makeup" : "Manual makeup"; on: !!root.num("compAutoMakeup", true); enabled: !!root.svc; onClicked: root.set("compAutoMakeup", !root.num("compAutoMakeup", true)) }
+        Push { text: root.num("compPeak", false) ? "Peak" : "RMS"; on: !!root.num("compPeak", false); enabled: !!root.svc; onClicked: root.set("compPeak", !root.num("compPeak", false)) }
+        Knob { visible: !root.num("compAutoMakeup", true); label: "Makeup"; defaultValue: 0; value: root.num("compMakeupDb", 0)/18; readout: root.db(root.num("compMakeupDb", 0))+" dB"; inputMin: 0; inputMax: 18; inputUnit: "dB"; onReleased: function(v) { root.set("compMakeupDb", 18*v) } }
+      }
       Eng { text: "Main catches peaks; Glue holds the vocal in the mix"; tracking: 0.06 }
     }
   }
@@ -1039,6 +1146,10 @@ Panel {
       spacing: Style.space(8)
       Push { text: "Engage"; on: !!root.m.limiter; enabled: !!root.svc
              onClicked: root.set("limiter", !root.m.limiter) }
+      Push { text: "Intersample safety"; on: !!root.m.truePeak; enabled: !!root.svc
+             onClicked: root.set("truePeak", !root.m.truePeak) }
+      Push { text: "Monitor feedback guard"; on: root.m.feedbackGuard !== false; enabled: !!root.svc
+             onClicked: root.set("feedbackGuard", root.m.feedbackGuard === false) }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Style.space(4)
@@ -1064,7 +1175,7 @@ Panel {
           onReleased: function(v) { root.set("limiterRelease", v) }
         }
       }
-      Eng { text: "At chain end, Ceiling limits final level · move left for creative limiting"; tracking: 0.05 }
+      Eng { text: "At chain end, Ceiling limits final level · intersample FIR uses under 0.2 ms of history; estimate is not certified true peak"; tracking: 0.05 }
     }
   }
   Component {
@@ -1073,6 +1184,14 @@ Panel {
       spacing: Style.space(8)
       Push { text: "Engage"; on: !!root.m.deEsser; enabled: !!root.svc
              onClicked: root.set("deEsser", !root.m.deEsser) }
+      Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        visible: !!root.m.studioMode
+        spacing: Style.space(4)
+        Knob { label: "Center"; defaultValue: 2700/7500; value: (root.num("deEsserCenter", 5200)-2500)/7500; readout: root.hz(root.num("deEsserCenter", 5200))+" Hz"; inputMin: 2500; inputMax: 10000; inputUnit: "Hz"; onReleased: function(v) { root.set("deEsserCenter", 2500+7500*v) } }
+        Knob { label: "Width"; defaultValue: 3500/7500; value: (root.num("deEsserBandwidth", 4000)-500)/7500; readout: root.hz(root.num("deEsserBandwidth", 4000))+" Hz"; inputMin: 500; inputMax: 8000; inputUnit: "Hz"; onReleased: function(v) { root.set("deEsserBandwidth", 500+7500*v) } }
+        Knob { label: "Sense"; defaultValue: .5; value: root.num("deEsserSensitivity", .5); readout: Math.round(live*100)+"%"; onReleased: function(v) { root.set("deEsserSensitivity", v) } }
+      }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
         Knob {
@@ -1095,6 +1214,8 @@ Panel {
                onClicked: root.setFx("tape", !root.m.tape) }
         Push { text: "Ring"; on: !!root.m.ringMod; enabled: !!root.svc
                onClicked: root.setFx("ringMod", !root.m.ringMod) }
+        Push { text: "Vocoder"; on: !!root.m.vocoder; enabled: !!root.svc
+               onClicked: root.setFx("vocoder", !root.m.vocoder) }
         Push { text: "Mega"; on: !!root.m.megaphone; enabled: !!root.svc
                onClicked: root.setFx("megaphone", !root.m.megaphone) }
       }
@@ -1114,6 +1235,13 @@ Panel {
           value: root.num("ringModMix", 1.0)
           readout: Math.round(live * 100) + "%"
           onReleased: function(v) { root.set("ringModMix", v) }
+        }
+        Knob {
+          visible: !!root.m.vocoder
+          label: "Vocode"; defaultValue: 1.0
+          value: root.num("vocoderMix", 1.0)
+          readout: Math.round(live * 100) + "%"
+          onReleased: function(v) { root.set("vocoderMix", v) }
         }
         Knob {
           visible: !!root.m.megaphone
@@ -1288,6 +1416,12 @@ Panel {
       Push { text: "Correction"; on: !!root.m.autoTune; enabled: !!root.svc
              onClicked: root.set("autoTune", !root.m.autoTune) }
       Row {
+        visible: !!root.m.autoTune && !!root.svc
+        width: parent.width; spacing: Style.space(8)
+        SafeText { text: root.svc && root.svc.pitchConfidence > 0.2 ? "In " + root.pitchNote(root.svc.pitchHz) + "  →  " + root.pitchNote(root.svc.correctedPitchHz) : "Listening for a note"; color: root.fg; font.family: root.fontFamily; font.pixelSize: Style.font.caption; anchors.verticalCenter: parent.verticalCenter }
+        SafeText { text: root.svc ? Math.round(root.svc.pitchConfidence * 100) + "%" : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; anchors.verticalCenter: parent.verticalCenter }
+      }
+      Row {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Style.space(4)
         visible: !!root.m.autoTune
@@ -1323,6 +1457,19 @@ Panel {
         }
       }
       Eng { visible: !!root.m.autoTune; text: "Key and scale outline the piano notes in tune"; tracking: 0.05 }
+      Row {
+        width: parent.width
+        spacing: Style.space(4)
+        visible: !!root.m.autoTune
+        Knob { label: "Humanize"; value: root.num("autoTuneHumanize", 0); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("autoTuneHumanize", v) } }
+        Knob { label: "Vibrato"; value: root.num("autoTuneVibrato", 0); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("autoTuneVibrato", v) } }
+      }
+      Row {
+        width: parent.width
+        spacing: Style.space(4)
+        Push { text: "Harmony"; on: !!root.m.harmony; enabled: !!root.svc; onClicked: root.set("harmony", !root.m.harmony) }
+        Knob { label: "Mix"; value: root.num("harmonyMix", 0.2); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("harmonyMix", v) } }
+      }
       Flow {
         width: parent.width
         spacing: Style.space(4)
@@ -1477,7 +1624,11 @@ Panel {
         MouseArea {
           anchors.fill: parent
           cursorShape: Qt.PointingHandCursor
-          onClicked: function(mouse) {
+          property int picked: -1
+          property point start
+          preventStealing: picked >= 0
+          onPressed: function(mouse) {
+            start = Qt.point(mouse.x, mouse.y)
             // Pick the nearest band on the horizontal axis: the curve is the
             // band list, so clicking near one selects it.
             var best = -1, bestD = 1e9
@@ -1485,9 +1636,65 @@ Panel {
               var d = Math.abs(root.freqToPos(root.eqBands[b].freq) * width - mouse.x)
               if (d < bestD) { bestD = d; best = b }
             }
-            if (best >= 0 && bestD < Style.space(40)) root.eqSel = best
+            picked = bestD < Style.space(40) ? best : -1
+            if (picked >= 0) root.eqSel = picked
+          }
+          onCanceled: picked = -1
+          onReleased: function(mouse) {
+            var i = picked; picked = -1
+            if (i < 0 || i >= root.eqBands.length || Math.hypot(mouse.x-start.x,mouse.y-start.y) < 3) return
+            var bands = JSON.parse(JSON.stringify(root.eqBands))
+            bands[i].freq = Math.round(root.posToFreq(Math.max(0, Math.min(1, mouse.x/width))))
+            if (!root.eqGainless[bands[i].type]) bands[i].gain = Math.max(-18,Math.min(18,18*(height/2-mouse.y)/(height/2-3)))
+            root.set("eq", bands)
+          }
+          onDoubleClicked: if (root.eqSel < root.eqBands.length) root.eqSet(root.eqSel,"gain",0)
+          onWheel: function(wheel) {
+            var band = root.eqBands[root.eqSel]
+            if (!band || root.eqQless[band.type]) { wheel.accepted = false; return }
+            root.eqSet(root.eqSel,"q", Math.max(0.1, Math.min(10, band.q + Math.sign(wheel.angleDelta.y)*0.1)))
           }
         }
+      }
+      Row {
+        width: parent.width
+        spacing: Style.space(5)
+        Eng { text: "Pre / post spectrum"; anchors.verticalCenter: parent.verticalCenter }
+        Push { id: spectrumFreeze; text: checked ? "Frozen" : "Freeze"; property bool checked: false; on: checked; onClicked: checked = !checked }
+      }
+      Canvas {
+        id: spectrumCanvas
+        width: parent.width
+        height: Style.space(42)
+        property var heldPre: []
+        property var heldPost: []
+        property var peak: []
+        property string key: root.svc ? JSON.stringify(root.svc.preSpectrum) + JSON.stringify(root.svc.postSpectrum) : ""
+        onKeyChanged: if (!spectrumFreeze.checked) requestPaint()
+        onWidthChanged: requestPaint()
+        Connections { target: spectrumFreeze; function onCheckedChanged() { spectrumCanvas.requestPaint() } }
+        Component.onCompleted: requestPaint()
+        onPaint: {
+          var ctx = getContext("2d"); ctx.reset(); var w=width,h=height
+          if (!spectrumFreeze.checked && root.svc) { heldPre=root.svc.preSpectrum.slice(0); heldPost=root.svc.postSpectrum.slice(0) }
+          var count=Math.min(heldPre.length,heldPost.length); if (!count) return
+          for(var i=0;i<count;i++) {
+            var db=20*Math.log10(Math.max(1e-5,heldPre[i])); var db2=20*Math.log10(Math.max(1e-5,heldPost[i]))
+            var y=Math.max(1,Math.min(h-1,h-(db+72)/72*h)); var y2=Math.max(1,Math.min(h-1,h-(db2+72)/72*h))
+            peak[i]=Math.min(peak[i]||h,Math.min(y,y2))
+            var hz=Math.max(20,(i*4+2)*(root.svc ? root.svc.rate : 48000)/256)
+            var x=Math.max(0,Math.min(w,Math.log(hz/20)/Math.log(1000)*w))
+            ctx.strokeStyle=Qt.rgba(root.accent.r,root.accent.g,root.accent.b,0.42);ctx.beginPath();ctx.moveTo(x,h);ctx.lineTo(x,y);ctx.stroke()
+            ctx.strokeStyle="#e2b969";ctx.beginPath();ctx.moveTo(x,h);ctx.lineTo(x,y2);ctx.stroke()
+            ctx.fillStyle=Qt.rgba(root.fg.r,root.fg.g,root.fg.b,0.7);ctx.fillRect(x,peak[i],2,1)
+          }
+        }
+      }
+      Eng {
+        width: parent.width
+        text: root.svc ? "NR " + root.svc.noiseReductionDb.toFixed(1) + " dB · comp " + root.svc.compressorReductionDb.toFixed(1) +
+              " dB · de-ess " + root.svc.deEsserReductionDb.toFixed(1) + " dB · speech " + Math.round(root.svc.speechProbability * 100) + "%" : ""
+        tracking: 0.02
       }
       Item {
         width: parent.width
@@ -1581,6 +1788,15 @@ Panel {
                 : root.muted ? "Microphone muted"
                 : root.live ? "Microphone in use"
                             : "Microphone effects") + " · right-click: mute"
+    WheelHandler {
+      acceptedModifiers: Qt.ControlModifier
+      onWheel: function(event) {
+        var choices = root.visibleChannelPresets
+        if (!choices.length) return
+        var i = root.channelPresetIndex() + (event.angleDelta.y < 0 ? 1 : -1)
+        root.applyMicPreset(choices[(i + choices.length) % choices.length].key)
+      }
+    }
     onPressed: function(b) {
       if (b === Qt.RightButton && root.svc) root.svc.toggleMuted()
       else root.toggle()
@@ -1736,7 +1952,7 @@ Panel {
                   contentItem: SafeText {
                     leftPadding: Style.space(7)
                     verticalAlignment: Text.AlignVCenter
-                    text: modelData.label
+                    text: (modelData.user ? "★  " : "•  ") + modelData.label
                     color: root.fg
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.body
@@ -1883,6 +2099,16 @@ Panel {
               SegMeter { level: root.svc ? Math.sqrt(root.svc.outLevel) : 0; anchors.verticalCenter: parent.verticalCenter }
               Eng { text: root.svc ? root.dbfs(root.svc.outLevel) : "—"; anchors.verticalCenter: parent.verticalCenter }
             }
+            Row {
+              spacing: Style.space(9)
+              Eng { text: "400 ms LUFS"; width: Style.space(72); anchors.verticalCenter: parent.verticalCenter }
+              Eng { text: root.svc ? root.svc.momentaryLufs.toFixed(1) : "—"; anchors.verticalCenter: parent.verticalCenter }
+              Eng { text: root.svc && root.svc.clipping ? "CLIP · reset" : ""; anchors.verticalCenter: parent.verticalCenter
+                TapHandler { onTapped: if (root.svc) root.svc.clearClip() }
+              }
+              Eng { text: root.svc ? (root.svc.mic.processingFallback ? "Classic fallback" : root.svc.estimatedLatencyMs + " ms") : ""; anchors.verticalCenter: parent.verticalCenter }
+              Eng { text: root.svc && root.svc.playbackUnderrunSamples > 0 ? "XRUN " + root.svc.playbackUnderrunSamples : ""; anchors.verticalCenter: parent.verticalCenter }
+            }
           }
 
           // -- mute / monitor / level ------------------------------------
@@ -1924,6 +2150,10 @@ Panel {
 
           // -- channel presets -------------------------------------------
           RackUnit {
+            pad: Style.space(7)
+            MicLab { band: root.eqBands[root.eqSel] || null; visible: root.opened; width: parent.width; service: root.svc; foreground: root.fg; accent: root.accent }
+          }
+          RackUnit {
             id: presetRack
             pad: Style.space(6)
             Row {
@@ -1936,18 +2166,18 @@ Panel {
                 width: parent.width - Style.space(48) - presetSave.width - presetMore.width - parent.spacing * 3
                 height: parent.height
                 enabled: !!root.svc
-                model: root.channelPresets
+                model: root.visibleChannelPresets
                 textRole: "label"
                 currentIndex: root.channelPresetIndex()
                 onActivated: function(index) {
-                  if (index >= 0 && index < root.channelPresets.length)
-                    root.applyMicPreset(root.channelPresets[index].key)
+                  if (index >= 0 && index < root.visibleChannelPresets.length)
+                    root.applyMicPreset(root.visibleChannelPresets[index].key)
                 }
                 contentItem: SafeText {
                   leftPadding: Style.space(7)
                   rightPadding: Style.space(20)
                   verticalAlignment: Text.AlignVCenter
-                  text: presetPick.currentIndex >= 0 ? presetPick.displayText : "Custom settings"
+                  text: (presetPick.currentIndex >= 0 ? presetPick.displayText : "Custom settings") + (root.presetModified ? " • modified" : "")
                   color: root.fg
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.body
@@ -1971,14 +2201,26 @@ Panel {
                   required property int index
                   width: presetPick.width
                   height: root.rowH
-                  contentItem: SafeText {
-                    leftPadding: Style.space(7)
-                    verticalAlignment: Text.AlignVCenter
-                    text: modelData.label
-                    color: root.fg
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.body
-                    elide: Text.ElideRight
+                  contentItem: Row {
+                    spacing: Style.space(4)
+                    SafeText {
+                      width: parent.width - Style.space(24)
+                      height: parent.height
+                      leftPadding: Style.space(7)
+                      verticalAlignment: Text.AlignVCenter
+                      text: modelData.label + " · " + modelData.description
+                      color: root.fg
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.body
+                      elide: Text.ElideRight
+                    }
+                    SafeText {
+                      width: Style.space(20); height: parent.height
+                      text: modelData.favourite ? "★" : "☆"
+                      color: root.accent
+                      verticalAlignment: Text.AlignVCenter
+                      MouseArea { anchors.fill: parent; onClicked: root.toggleFavourite(modelData.key) }
+                    }
                   }
                   highlighted: presetPick.highlightedIndex === index
                   background: Rectangle {
@@ -2031,8 +2273,21 @@ Panel {
               width: Style.space(126)
               padding: Style.space(4)
               closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-              contentItem: Column {
+              contentItem: ScrollView {
+                clip: true
+                implicitHeight: Math.min(menuColumn.implicitHeight, root.rowH * 7)
+                Column {
+                id: menuColumn
+                width: parent.width
                 spacing: Style.space(4)
+                TextField {
+                  width: parent.width
+                  placeholderText: "Search presets"
+                  text: root.presetSearch
+                  onTextChanged: root.presetSearch = text
+                }
+                Push { width: parent.width; text: "Undo"; enabled: root.presetUndo.length > 0; onClicked: root.restorePresetHistory(root.presetUndo, root.presetRedo) }
+                Push { width: parent.width; text: "Redo"; enabled: root.presetRedo.length > 0; onClicked: root.restorePresetHistory(root.presetRedo, root.presetUndo) }
                 Push {
                   width: parent.width
                   text: "Save as new…"
@@ -2056,6 +2311,7 @@ Panel {
                     root.removeSelectedPreset()
                     presetMenu.close()
                   }
+                }
                 }
               }
               background: Rectangle {
@@ -2117,6 +2373,14 @@ Panel {
           }
 
           // -- the rail --------------------------------------------------
+          RackUnit {
+            Row {
+              spacing: Style.space(6)
+              Push { text: "Enhance"; on: !!root.m.enhance; enabled: !!root.svc
+                     onClicked: root.set("enhance", !root.m.enhance) }
+              Enhance { width: parent.parent.width - Style.space(70); settings: root.m; changeSetting: function(k, v) { root.set(k, v) } }
+            }
+          }
           RackUnit {
             Item {
               width: parent.width

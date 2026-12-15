@@ -1,8 +1,10 @@
 #include "audio.hpp"
+#include "latency.hpp"
 
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/audio/raw.h>
+#include <spa/param/latency-utils.h>
 #include <spa/pod/builder.h>
 #include <spa/utils/dict.h>
 #include <string.h>
@@ -178,6 +180,7 @@ bool AudioEngine::startImpl(const std::string& label, std::string* err) {
   const spa_pod* params[1] = { spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info) };
   int r = pw_stream_connect(source_, PW_DIRECTION_OUTPUT, PW_ID_ANY,
                             (pw_stream_flags)(PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS), params, 1);
+  reportedLatency_ = ~0u;
   pw_thread_loop_unlock(loop_);
   if (r < 0) { if (err) *err = "pw_stream_connect failed"; stop(); return false; }
   return true;
@@ -500,6 +503,7 @@ std::string AudioEngine::maintain(double now) {
   if (okSince_ < 0) okSince_ = now;
   if (now - okSince_ > 30) backoff_ = 2;
   status_ = "ok";
+  updateProcessLatency();
 
   // Open / close / re-target the real mic as the demand changes. Muted means
   // the microphone is not opened at all (apps get silence from the virtual
@@ -622,10 +626,31 @@ std::string AudioEngine::maintain(double now) {
   return status_;
 }
 
+void AudioEngine::updateProcessLatency() {
+  if (!source_ || !loop_) return;
+  MicSettings settings;
+  { std::lock_guard<std::mutex> lk(setMu_); settings = pending_; }
+  const int sampleRate = std::max(1, rate_.load());
+  const unsigned samples = reportedLatencySamples(settings, sampleRate, noiseReady());
+  if (samples == reportedLatency_ && sampleRate == reportedLatencyRate_) return;
+  uint8_t storage[256];
+  spa_pod_builder builder = SPA_POD_BUILDER_INIT(storage, sizeof storage);
+  spa_process_latency_info latency{};
+  latency.rate = sampleRate;
+  latency.ns = (int64_t)((uint64_t)samples * 1000000000ULL / (unsigned)latency.rate);
+  const spa_pod* param = spa_process_latency_build(&builder, SPA_PARAM_ProcessLatency, &latency);
+  if (!param) return;
+  pw_thread_loop_lock(loop_);
+  const int res = pw_stream_update_params(source_, &param, 1);
+  pw_thread_loop_unlock(loop_);
+  if (res >= 0) { reportedLatency_ = samples; reportedLatencyRate_ = sampleRate; }
+}
+
 // ---------------------------------------------------------------------------
 // Settings and source selection
 
 void AudioEngine::setSettings(const MicSettings& s) {
+  feedbackGuardEnabled_.store(s.feedbackGuard, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lk(setMu_);
   pending_ = s;
   pendingDirty_ = true;
@@ -968,6 +993,10 @@ void AudioEngine::onListenProcess() {
   if (pb->requested > 0) n = std::min<int>(n, (int)pb->requested);
   if (d.chunk) {
     n = ring_.read(listenReader_, (float*)d.data, n, false);
+    if (feedbackGuardEnabled_.load(std::memory_order_relaxed))
+      monitorFeedbackGuard_.process((float*)d.data, n);
+    else
+      monitorFeedbackGuard_.reset();
     d.chunk->offset = 0;
     d.chunk->stride = stride;
     d.chunk->size = std::max(0, n) * stride;

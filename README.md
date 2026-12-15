@@ -34,7 +34,7 @@ packages and the command to install them:
 cat ~/.cache/mic-effects/install.log
 ```
 
-The runtime depends on `pipewire` and `rnnoise` (0.2); building requires `gcc`, `make`, and
+The runtime depends on `pipewire`, `python`, `python-numpy` and `rnnoise` (0.2); building requires `gcc`, `make`, and
 `pkgconf`. No OpenCV, ONNX models, kernel module, or privileged helper is used.
 
 When installed on a machine that previously used the microphone built into
@@ -88,6 +88,72 @@ Click a piano key to start a custom latch and add or remove allowed notes; use
 
 For feedback-free monitoring, use headphones before enabling **Mon**.
 
+### Studio tools and listening tests (v1.3)
+
+**Direct** is flat, **Low Latency** uses classic dynamics without buffered
+noise reduction, and **Balanced** uses RNNoise without the Studio expander
+or de-esser. Estimated fixed DSP delay excludes hardware, graph and app
+buffering. At 48 kHz Balanced adds 30 ms, Studio Smooth 60 ms. For a different
+sound try Broadcast, Crystal or Late Night. Ctrl-scroll the bar icon to switch
+presets. Use the preset menu to search, star favourites, undo or redo.
+
+In NR, select Auto, Classic, RNNoise or Off. Speech uses RNNoise confidence;
+Keys attenuates short transients and Floor tracks quiet background levels.
+These options are off by default. Studio adds compressor timing, ratio,
+knee, detection and makeup controls, and adjustable de-esser frequency,
+width and sensitivity. In EQ, drag and release a band, scroll to adjust Q,
+or double-click to reset gain. Freeze holds the spectrum. The 400 ms input
+loudness meter is calibrated for 48 kHz. Click CLIP to clear the latch.
+
+Enhance chips toggle individual processors. Right-click an enabled chip to
+cycle its strength. Multiband compression and saturation share one control.
+Room tail attenuates quiet reflections; it does not reconstruct dry speech.
+The optional 4× intersample guard estimates peaks, not a certified true-peak
+ceiling. Feedback guard affects local monitoring only. Use headphones.
+
+**Mic Lab:** Choose Normal voice and record a 10–30 second take, then save
+A and B settings and preview them against that take. Previews render offline,
+RMS-matched with gain and peak limits. Play or loop the processed take to
+hear it. Solo EQ band and Solo S range isolate frequencies in the selected
+recording, not the live microphone. For calibration record every listed take,
+then Analyze set. Review the suggestions and listen before explicitly applying.
+Changing live rack controls still affects calls; tune outside a meeting.
+Takes live in a private runtime directory until Clean takes or session cleanup.
+Export WAV to keep one. Playback goes to the default sink, so avoid loopback
+routing. Recording and playback use `pw-record` and `pw-play`.
+
+### Shortcuts and automation
+
+The installer places these commands under `~/.local/bin`. Examples:
+
+```bash
+mic-effects status
+mic-effects presets
+mic-effects preset "Studio Smooth"
+mic-effects toggle                 # toggle mute, not effects
+mic-effects bypass                 # toggle effects
+mic-effects privacy                # Pulse-compatible clients, via pactl
+mic-effects cough --seconds 3
+mic-effects mute
+mic-effects ptt                    # unmute until Ctrl-C or disconnect
+mic-effects export studio-smooth smooth.json
+mic-effects import smooth.json     # requires an unused key
+mic-effects profile add Vesktop meeting --priority 10
+mic-effects profile enable
+mic-effects profile watch          # foreground; Ctrl-C to stop
+```
+
+Map commands to compositor shortcuts as needed. Profile watching is opt-in;
+the highest-priority matching application changes the one shared microphone
+for **all** callers. An explicit mute supersedes a temporary hold. Backups
+of the previous settings are kept beside `config.json` as `config.json.bak`.
+
+For music try Neon, Dreamscape, Dark Matter or Vocoder. Pitch includes
+humanization, vibrato retention and scale-based harmony. To drive the active
+pitch correction from ALSA MIDI, find a port with `aconnect -l`, then run
+`mic-effects-midi --port CLIENT:PORT` (requires `alsa-utils`). Held notes are
+temporary. Telephone and Intercom are voice effects, not routing options.
+
 ### Mix Guitarix into the virtual mic
 
 Start Guitarix and select your guitar input in its usual routing. In the
@@ -125,6 +191,8 @@ before removing it. This plugin's own optional hide helper uses separately
 named WirePlumber files and never enables itself automatically.
 
 ## Development
+
+After editing factory presets or `micPresetBase`, run `node scripts/catalog.cjs` and commit both generated catalogs. `./install.sh --check` returns 3 for stale runtime inputs, even without Git metadata.
 
 ```bash
 omarchy plugin validate .

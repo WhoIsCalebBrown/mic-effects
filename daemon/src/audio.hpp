@@ -71,6 +71,14 @@ public:
   bool capturing() const { return capturing_.load(); }  // the real mic is open
   float inLevel() const { return capturing_.load() ? proc_.inLevel() : 0.f; }
   float outLevel() const { return capturing_.load() ? proc_.outLevel() : 0.f; }
+  float pitchHz() const { return capturing_.load() ? proc_.pitchHz() : 0.f; }
+  float pitchConfidence() const { return capturing_.load() ? proc_.pitchConfidence() : 0.f; }
+  float correctedPitchHz() const { return capturing_.load() ? proc_.correctedPitchHz() : 0.f; }
+  float momentaryDbfs() const { return proc_.metrics().momentaryDbfs(); }
+  bool clipping() const { return proc_.metrics().clipping(); }
+  void clearClip() { proc_.metrics().clearClip(); }
+  const MicMetrics& metrics() const { return proc_.metrics(); }
+  bool noiseReady() const { return proc_.noiseReady(); }
   int rate() const { return rate_.load(); }
   uint64_t playbackUnderrunSamples() const { return ring_.underrunSamples(sourceReader_); }
   static const char* kNodeName;      // node.name of the virtual microphone
@@ -104,6 +112,7 @@ private:
   void onGlobal(unsigned id, const char* type, const struct spa_dict* props);
   void onGlobalRemove(unsigned id);
   void updateLinks();   // caller holds mu_: who is linked to us, and to what
+  void updateProcessLatency(); // owning/control thread only
 
   pw_thread_loop* loop_ = nullptr;
   pw_context* context_ = nullptr;
@@ -123,6 +132,8 @@ private:
   std::string label_ = "Microphone Effects";
   std::atomic<bool> active_{false}, capturing_{false}, muted_{false}, monitor_{false};
   std::atomic<bool> listenWanted_{false}, listening_{false}, listenLost_{false}, captureLost_{false};
+  std::atomic<bool> feedbackGuardEnabled_{true};
+  MonitorFeedbackGuard monitorFeedbackGuard_;
   std::atomic<bool> guitarEnabled_{false}, guitarAvailable_{false}, guitarStreaming_{false};
   std::atomic<bool> guitarLost_{false}, guitarDirty_{false}, guitarLinksLost_{false};
   std::atomic<float> guitarGain_{1.f};
@@ -157,6 +168,8 @@ private:
   std::mutex setMu_;
   MicSettings pending_;
   std::atomic<bool> pendingDirty_{false};
+  unsigned reportedLatency_ = ~0u;
+  int reportedLatencyRate_ = 0;
 
   // Capture -> playback handoff. The capture and source callbacks run in the
   // PipeWire data thread of the same graph cycle, so a small ring is all it

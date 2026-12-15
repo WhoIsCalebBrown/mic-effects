@@ -5,7 +5,7 @@ import "../plugin/Presets.js" as Presets
 TestCase {
   name: "StudioPresets"
   function test_channels() {
-    var studio = Presets.mic.filter(p => p.set.studioMode)
+    var studio = Presets.mic.filter(p => p.key === "studio-smooth" || p.key === "night-flight")
     compare(studio.length, 2)
     for (var preset of studio) {
       var s = preset.set

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Keyboard-free MIDI latch: connect a controller, run this tool, then play notes to constrain Auto-Tune. List ports with aconnect -l and select one with --port CLIENT:PORT. Ctrl-C releases the latch. Reads ALSA events only; never opens audio devices."""
+import argparse
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+
+NOTE = ("c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b")
+EVENT = re.compile(r"\bNote (on|off)\s+(?:\d+,\s*note\s+)?(\d+),\s*velocity\s+(\d+)", re.I)
+
+class NoteLatch:
+    def __init__(self): self.held = set()
+    def feed(self, line):
+        m = EVENT.search(line)
+        if not m: return []
+        kind, raw, velocity = m.groups()
+        note = int(raw)
+        if not 0 <= note <= 127: return []
+        if kind.lower() == "off" or int(velocity) == 0:
+            self.held.discard(note)
+        else:
+            self.held.add(note)
+        return [NOTE[i] for i in sorted({held % 12 for held in self.held})]
+
+class NoteSender:
+    def __init__(self, runtime=None):
+        runtime = runtime or os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+        self.path = os.path.join(runtime, "mic-effects", "ctl.sock")
+        self.sock = None
+
+    def send(self, notes):
+        if self.sock is None:
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(2)
+            self.sock.connect(self.path)
+            self.stream = self.sock.makefile("rwb", buffering=0)
+            self.stream.readline()  # daemon's initial state greeting
+        payload = (json.dumps({"cmd": "midiNotes", "notes": notes}, separators=(",", ":")) + "\n").encode()
+        self.stream.write(payload)
+        reply = json.loads(self.stream.readline() or b"{}")
+        while reply.get("type") == "state": reply = json.loads(self.stream.readline() or b"{}")
+        if reply.get("type") != "ok": raise BrokenPipeError(reply.get("error", "daemon rejected MIDI notes"))
+
+    def close(self):
+        if self.sock is not None:
+            self.stream.close(); self.sock.close(); self.sock = None
+
+
+def send_notes(notes, runtime=None):
+    runtime = runtime or os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+    path = os.path.join(runtime, "mic-effects", "ctl.sock")
+    payload = (json.dumps({"cmd": "midiNotes", "notes": notes}) + "\n").encode()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(2); sock.connect(path); sock.sendall(payload); sock.recv(4096)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", help="ALSA sequencer port passed to aseqdump (default: aseqdump auto-select)")
+    args = parser.parse_args()
+    command = ["aseqdump"] + (["-p", args.port] if args.port else [])
+    latch = NoteLatch()
+    sender = NoteSender()
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=None, env=dict(os.environ, LC_ALL="C"), text=True, bufsize=1)
+    try:
+        for line in proc.stdout:
+            notes = latch.feed(line)
+            if EVENT.search(line): sender.send(notes)
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass
+    except OSError as exc:
+        print(f"mic-effects-midi: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        proc.terminate()
+        try: proc.wait(timeout=2)
+        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+        if latch.held:
+            try: sender.send([])
+            except OSError: pass
+        sender.close()
+    return proc.returncode or 0
+
+if __name__ == "__main__": raise SystemExit(main())
