@@ -96,7 +96,7 @@ void eqFromJson(const json& value, std::vector<EqBand>& output) {
 }
 
 json settingsToJson(const MicSettings& s) {
-  return {{"enabled", s.enabled}, {"voiceIsolation", s.voiceIsolation}, {"voiceIsolationIntensity", s.voiceIsolationIntensity},
+  return {{"enabled", s.enabled}, {"studioMode", s.studioMode}, {"voiceIsolation", s.voiceIsolation}, {"voiceIsolationIntensity", s.voiceIsolationIntensity},
           {"noiseGate", s.noiseGate}, {"noiseGateIntensity", s.noiseGateIntensity},
           {"autoLevel", s.autoLevel}, {"autoLevelIntensity", s.autoLevelIntensity},
           {"autoLevelRatio", s.autoLevelRatio}, {"autoLevelThreshold", s.autoLevelThreshold},
@@ -140,7 +140,7 @@ void settingsFromJson(const json& value, MicSettings& s) {
   auto string = [&](const char* key, std::string& target) {
     if (value.contains(key) && value[key].is_string()) target = value[key];
   };
-  boolean("enabled", s.enabled);
+  boolean("enabled", s.enabled); boolean("studioMode", s.studioMode);
   boolean("voiceIsolation", s.voiceIsolation); unit("voiceIsolationIntensity", s.voiceIsolationIntensity);
   boolean("noiseGate", s.noiseGate); unit("noiseGateIntensity", s.noiseGateIntensity);
   boolean("autoLevel", s.autoLevel);

@@ -34,7 +34,7 @@ packages and the command to install them:
 cat ~/.cache/mic-effects/install.log
 ```
 
-The runtime depends on `pipewire`; building requires `gcc`, `make`, and
+The runtime depends on `pipewire` and `rnnoise` (0.2); building requires `gcc`, `make`, and
 `pkgconf`. No OpenCV, ONNX models, kernel module, or privileged helper is used.
 
 When installed on a machine that previously used the microphone built into
@@ -66,6 +66,21 @@ Channel presets can be used as-is or selected, adjusted, renamed, and updated.
 Saving over a built-in creates a personal override; **Restore** removes that
 override without deleting the factory preset. **Save new** captures the current
 rack as another named preset.
+
+### Studio presets (48 kHz)
+
+**Studio Smooth** uses local RNNoise 0.2, a six-band speech EQ, soft-knee
+RMS compression, a downward expander and a spectral de-esser. It adds 60 ms
+of processing delay. **Night Flight** adds fast minor-scale pitch correction,
+doubling, tape, delay and a dark hall. Set the song key in Pitch; existing
+latched notes take priority. Use direct monitoring if latency is distracting.
+
+The **Studio** switch in NR selects these algorithms for NR, COMP, GATE and
+DE-ESS together. The individual Engage switches still bypass their own stages.
+Studio maps the compressor threshold down to −48 dB and caps expansion at
+13 dB. Its de-esser amount controls maximum reduction (0–9 dB), focused at
+4–5 kHz. Non-48 kHz streams use the classic processors. Older presets keep
+the classic algorithms. Install `rnnoise` before upgrading the daemon.
 
 In the Pitch stage, the piano outlines the notes in the selected key and scale.
 Click a piano key to start a custom latch and add or remove allowed notes; use

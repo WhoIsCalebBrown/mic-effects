@@ -37,8 +37,9 @@ jobs:
             exit 1
           fi
           QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input tests -import tests/imports -import plugin -o -,txt
-      - name: Build daemon
+      - name: Build and test daemon with Arch RNNoise 0.2
         run: |
-          make -C daemon clean
-          make -C daemon all -j2
-          make -C daemon test
+          docker run --rm -v "$PWD:/src" -w /src archlinux:base bash -ec '
+            pacman -Syu --noconfirm --needed gcc make pkgconf libpipewire rnnoise
+            make -C daemon all test -j2
+          '

@@ -20,7 +20,7 @@ if [[ $MODE == --uninstall ]]; then
 fi
 
 missing=()
-for package in gcc make pkgconf pipewire; do
+for package in gcc make pkgconf pipewire rnnoise; do
   pacman -Q "$package" >/dev/null 2>&1 || missing+=("$package")
 done
 if ((${#missing[@]})); then

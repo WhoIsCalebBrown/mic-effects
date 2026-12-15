@@ -52,6 +52,125 @@ void fft(float* re, float* im, int n, bool inverse) {
 }  // namespace
 
 // ---------------------------------------------------------------------------
+void StudioDynamics::reset() {
+  pos = gatePos = 0;
+  meanSquare = gateSum = step = 0;
+  gain = 1;
+  levels.fill(0); output.fill(0); previous.fill(0); delayed.fill(0); lookahead.fill(0);
+  ready = model && rnnoise_get_frame_size() == H && rnnoise_init(model.get(), nullptr) == 0;
+}
+
+void StudioDynamics::denoise(float* x, int n, float wet) {
+  if (!ready) return;
+  for (int i = 0; i < n; ++i) {
+    input[pos] = x[i] * 32768.f;
+    x[i] = output[pos];
+    if (++pos != H) continue;
+    pos = 0;
+    rnnoise_process_frame(model.get(), output.data(), input.data());
+    // RNNoise 0.2 emits the audio from two frames ago. Align the dry
+    // component before mixing or consonants acquire a second attack.
+    for (int j = 0; j < H; ++j) output[j] = mixf(delayed[j], output[j], wet) / 32768.f;
+    delayed = previous;
+    previous = input;
+  }
+}
+
+void StudioDynamics::expand(float* x, int n, float thresholdDb) {
+  // Hold the loudest 10 ms RMS for 60 ms, then ramp down instead of
+  // cutting syllable tails. Delay the signal a frame for attack detection.
+  for (int i = 0; i < n; ++i) {
+    gateSum += x[i]*x[i];
+    std::swap(lookahead[gatePos], x[i]);
+    gain += step;
+    x[i] *= gain;
+    if (++gatePos != H) continue;
+    gatePos = 0;
+    std::move(levels.begin()+1, levels.end(), levels.begin());
+    levels.back() = gateSum / H;
+    gateSum = 0;
+    const float db = linToDb(std::sqrt(*std::max_element(levels.begin(), levels.end())));
+    float target = dbToLin(std::clamp((db-thresholdDb)*1.15f, -13.f, 0.f));
+    step = (target-gain) / H;
+  }
+}
+
+void StudioDynamics::compress(float* x, int n, float thresholdDb, float ratio) {
+  // RMS detection with a 5 ms attack, 150 ms release and a 3x soft knee.
+  constexpr float halfKnee = 4.77121f;
+  // Fixed calibration rather than a slow AGC that lifts room tone.
+  const float makeup = std::clamp((-thresholdDb - 17.f) * (1.f - 1.f/ratio), 0.f, 18.f);
+  for (int i = 0; i < n; ++i) {
+    const float power = x[i]*x[i];
+    meanSquare += (power-meanSquare) * (power > meanSquare ? 4.f/240 : 4.f/7200);
+    float over = linToDb(std::sqrt(meanSquare)) - thresholdDb;
+    if (over < -halfKnee) over = 0;
+    else if (over < halfKnee) over = (over+halfKnee)*(over+halfKnee)/(4*halfKnee);
+    x[i] *= dbToLin(makeup - over * (1.f - 1.f/ratio));
+  }
+}
+
+StudioDeEsser::StudioDeEsser() {
+  for (int i = 0; i < N; ++i) window[i] = std::sin(kPi * i / N);
+  // Leave body and air alone. Most of the attenuation belongs at 4–5 kHz.
+  constexpr float hz[] = {0, 2600, 3500, 4100, 5000, 6300, 7800, 10500, 24000};
+  constexpr float depth[] = {0, 0, .6f, 1, 1, .7f, .65f, 0, 0};
+  int b = 0;
+  for (int i = 0; i <= F/2; ++i) {
+    float f = 48000.f * i / F;
+    while (f > hz[b+1]) ++b;
+    weight[i] = mixf(depth[b], depth[b+1], (f-hz[b]) / (hz[b+1]-hz[b]));
+  }
+}
+
+void StudioDeEsser::reset() {
+  input.fill(0); output.fill(0);
+  pos = hold = 0;
+  envelope = 0;
+}
+
+void StudioDeEsser::process(float* x, int n, float amount) {
+  for (int i = 0; i < n; ++i) {
+    input[N-H+pos] = x[i];
+    x[i] = output[pos];
+    if (++pos == H) {
+      pos = 0;
+      std::move(output.begin()+H, output.end(), output.begin());
+      std::fill(output.end()-H, output.end(), 0.f);
+      frame(amount);
+      std::move(input.begin()+H, input.end(), input.begin());
+    }
+  }
+}
+
+void StudioDeEsser::frame(float amount) {
+  for (int i = 0; i < N; ++i) re[i] = input[i] * window[i];
+  std::fill(re.begin()+N, re.end(), 0.f);
+  im.fill(0);
+  fft(re.data(), im.data(), F, false);
+  float total = 0, hiss = 0;
+  for (int i = 0; i <= F/2; ++i) {
+    const float energy = re[i]*re[i] + im[i]*im[i];
+    total += energy;
+    if (i*48000 >= 3700*F && i*48000 < 9250*F) hiss += energy;
+  }
+  const float level = linToDb(std::sqrt(4*hiss / (N*F)));
+  const float target = std::clamp((level+47)/16, 0.f, 1.f) *
+                       std::clamp((hiss/(total+1e-15f)-.08f)/.4f, 0.f, 1.f);
+  if (target >= envelope) { envelope = target; hold = 5; }
+  else if (hold > 0) --hold;
+  else envelope += .4f * (target-envelope);
+  for (int i = 1; i < F/2; ++i) {
+    if (weight[i] == 0) continue;
+    const float gain = dbToLin(-9 * amount * envelope * weight[i]);
+    re[i] *= gain; im[i] *= gain;
+    re[F-i] *= gain; im[F-i] *= gain;
+  }
+  fft(re.data(), im.data(), F, true);
+  // Four overlapping sine windows have a squared sum of two.
+  for (int i = 0; i < N; ++i) output[i] += .5f * re[i] * window[i];
+}
+
 // Names
 
 const std::vector<std::string>& MicSettings::stageNames() {
@@ -846,6 +965,9 @@ void MicProcessor::setSettings(const MicSettings& s) {
   // The aux holds its own audio and freezes while bypassed, just like the
   // shifter. Clear it without resetting the rest of an active lead chain.
   if (s.doubler != s_.doubler) doubler_.reset();
+  tailChanged |= s.studioMode != s_.studioMode;
+  if (s.studioMode && s.deEsser != s_.deEsser) studioEss_.reset();
+  if (s.studioMode && (s.noiseGate != s_.noiseGate || s.autoLevel != s_.autoLevel)) studio_.reset();
   s_ = s;
   dirty_ = true;
   if (spaceChanged) space_.configure(s_.space, s_.spaceSize, s_.spaceDecay,
@@ -860,6 +982,8 @@ void MicProcessor::reset() {
   for (int i = 0; i < kHum; i++) hum_[i].reset();
   hp_.reset(); voiceHp_.reset(); voiceLp_.reset();
   for (int i = 0; i < MicSettings::kMaxEqBands; i++) eq_[i].reset();
+  studioEss_.reset();
+  studio_.reset();
   denoise_.reset();
   formant_.reset();
   tracker_.reset();
@@ -1035,6 +1159,7 @@ void MicProcessor::process(float* x, int n) {
     inPeak = std::max(inPeak, std::fabs(x[i]));
   }
 
+  const bool studio = s_.studioMode && rate_ == 48000;
   bool outputGainApplied = false;
   if (s_.enabled) {
 // Stages run in whatever order the chain is in. Each body below is the same
@@ -1056,14 +1181,18 @@ void MicProcessor::process(float* x, int n) {
         break;
       }
       case StNr: {
-        if (s_.voiceIsolation) {
+        if (studio && s_.voiceIsolation) {
+          studio_.denoise(x, n, s_.voiceIsolationIntensity);
+        } else if (s_.voiceIsolation) {
           denoise_.setIntensity(std::clamp(s_.voiceIsolationIntensity, 0.f, 1.f));
           denoise_.process(x, n);
         }
         break;
       }
       case StGate: {
-        if (s_.noiseGate) {
+        if (studio && s_.noiseGate) {
+          studio_.expand(x, n, mixf(-60.f, -15.f, s_.noiseGateIntensity));
+        } else if (s_.noiseGate) {
           const float att = coefMs((float)rate_, 1.f), rel = coefMs((float)rate_, 80.f);
           const float gAtt = coefMs((float)rate_, 3.f), gRel = coefMs((float)rate_, 120.f);
           // A real room sits around -35 dBFS, so a range topping out at -26 dB
@@ -1082,7 +1211,11 @@ void MicProcessor::process(float* x, int n) {
         break;
       }
       case StComp: {
-        if (s_.autoLevel) {
+        if (studio && s_.autoLevel) {
+          captureDry();
+          studio_.compress(x, n, mixf(-14.f, -48.f, s_.autoLevelThreshold), mixf(2.f, 6.f, s_.autoLevelRatio));
+          blendDry(s_.compMix);
+        } else if (s_.autoLevel) {
           captureDry();   // parallel compression: the dry side comes back below
           const float threshold = std::clamp(s_.autoLevelThreshold, 0.f, 1.f);
           const float ratioControl = std::clamp(s_.autoLevelRatio, 0.f, 1.f);
@@ -1125,7 +1258,9 @@ void MicProcessor::process(float* x, int n) {
         break;
       }
       case StDeEss: {
-        if (s_.deEsser) {
+        if (s_.deEsser && studio) {
+          studioEss_.process(x, n, s_.deEsserIntensity);
+        } else if (s_.deEsser) {
           // Split at 5.5 kHz (lo + hi is exactly the input, so an idle de-esser
           // changes nothing) and turn the top down whenever it carries more of the
           // sound than speech ever does — which is what an "s" is.
