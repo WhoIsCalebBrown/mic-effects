@@ -46,6 +46,12 @@ static std::vector<float> render(int block) {
 }
 
 static void dynamics() {
+  StudioDynamics metrics;
+  assert(metrics.readyForNoise());
+  assert(metrics.reductionDb() == 0.f && metrics.noiseReductionDb() == 0.f);
+  assert(metrics.speechProbability() >= 0.f && metrics.speechProbability() <= 1.f);
+  StudioDeEsser deesser;
+  assert(deesser.reductionDb() == 0.f);
   MicSettings s;
   s.studioMode = s.noiseGate = true;
   s.noiseGateIntensity = .4f;
@@ -63,8 +69,47 @@ static void dynamics() {
   for (float v : a) { assert(std::isfinite(v)); peak = std::max(peak, std::abs(v)); }
   assert(peak > .0001f && peak < 1);
 }
+static void customControlsChangeSound() {
+  std::vector<float> a(48000), b(48000);
+  for (int i=0;i<48000;++i) a[i]=b[i]=.2f*std::sin(6.2831853f*440*i/48000.f);
+  StudioDynamics da, db;
+  da.compress(a.data(), (int)a.size(), -24, 4);
+  db.compress(b.data(), (int)b.size(), -24, 4, 80, 800, 18, false, 8, true);
+  double delta=0; for (size_t i=1000;i<a.size();++i) delta+=std::abs(a[i]-b[i]);
+  assert(delta > 1.0);
+  std::vector<float> c(48000), d(48000);
+  for (int i=0;i<48000;++i) c[i]=d[i]=.1f*std::sin(6.2831853f*7000*i/48000.f);
+  StudioDeEsser ec, ed;
+  ec.process(c.data(), (int)c.size(), .6f);
+  ed.process(d.data(), (int)d.size(), .6f, 7000, 1800, .9f);
+  delta=0; for (size_t i=5000;i<c.size();++i) delta+=std::abs(c[i]-d[i]);
+  assert(delta > .1);
+}
+static void bypassAndToggle() {
+  MicSettings s;
+  s.enabled = false;
+  s.highPass = false;
+  s.enhance = s.truePeak = true;
+  MicProcessor m;
+  m.setRate(48000); m.setSettings(s);
+  float plain = .1f;
+  m.process(&plain, 1);
+  assert(plain == .1f);
+  s.enhance = s.truePeak = false;
+  s.enabled = s.studioMode = s.voiceIsolation = true;
+  s.voiceIsolationIntensity = 0;
+  m.setSettings(s);
+  std::vector<float> tone(9600,.05f);
+  m.process(tone.data(), 4800);
+  s.autoLevel = true;
+  m.setSettings(s);
+  m.process(tone.data()+4800, 4800);
+  for (int i=4800; i<9600; ++i) assert(tone[i] > .001f);
+}
 int main() {
+  bypassAndToggle();
   dynamics();
+  customControlsChangeSound();
   assert(std::abs(tone(440, true)) < .1);
   assert(std::abs(tone(4500, true) + 4.5) < .2);
   assert(std::abs(tone(12000, true)) < .1);

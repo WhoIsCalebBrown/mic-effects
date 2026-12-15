@@ -1,5 +1,9 @@
 #pragma once
+#include "speech.hpp"
 #include "studio.hpp"
+#include "enhance.hpp"
+#include "safety.hpp"
+#include "metrics.hpp"
 #include <algorithm>
 #include <atomic>
 #include <string>
@@ -55,13 +59,22 @@ struct MicSettings {
   bool autoLevel = false;              // compressor + makeup gain: even loudness
   float autoLevelIntensity = 0.6f;     // legacy combined control; migrated when read
   float autoLevelRatio = 0.6f;         // 0..1 mapped to 2:1 .. 6:1
+  std::string nrAlgorithm = "auto";   // auto, classic, rnnoise, off
   float autoLevelThreshold = 0.6f;     // 0..1 mapped to -14 .. -32 dBFS
+  float compRatio = 0; // zero keeps legacy normalized ratio
+  float compAttack = 1.25f, compRelease = 37.5f, compKnee = 9.54242f;
+  bool compAutoMakeup = true, compPeak = false;
+  float compMakeupDb = 0.f;
   bool glueComp = false;               // second, gentler compressor after the main pass
   float glueCompIntensity = 0.4f;
   bool deEsser = false;                // tames "s" and "t" without dulling the rest
   float deEsserIntensity = 0.5f;
+  float deEsserCenter = 5200.f, deEsserBandwidth = 4000.f, deEsserSensitivity = 0.5f;
   bool highPass = true;                // 80 Hz rumble/handling filter
   bool humFilter = false;              // narrow notches on mains hum (50/60 Hz and harmonics)
+  bool speechAssist = false;
+  bool keySuppression = false;
+  bool floorAdapt = false;
   // A fast peak limiter which can also add clean level before its ceiling.
   // The three controls are normalized for the panel: +0..18 dB boost,
   // -12..0 dBFS ceiling, and 20..300 ms gain-reduction release.
@@ -69,6 +82,8 @@ struct MicSettings {
   float limiterBoost = 1.f / 3.f;
   float limiterCeiling = 11.f / 12.f;
   float limiterRelease = 3.f / 14.f;
+  bool truePeak = false;             // short FIR intersample safety estimate
+  bool feedbackGuard = true;         // local monitor only
   float volume = 0.5f;                 // 0..1 mapped to -18..+18 dB (0.5 = 0 dB); always applied
   // Bands run in the order given. Eight is the cap: past that the popup cannot
   // show them and nobody is EQing a webcam microphone with nine.
@@ -79,8 +94,14 @@ struct MicSettings {
   // produces a complete chain rather than a silent gap.
   std::vector<std::string> chain;
   std::string voice = "none";          // legacy exclusive FX selector (migrated on load)
-  bool tape = false, ringMod = false, megaphone = false;
-  float tapeMix = 0.45f, ringModMix = 1, megaphoneMix = 1;
+  bool tape = false, ringMod = false, megaphone = false, vocoder = false;
+  float tapeMix = 0.45f, ringModMix = 1, megaphoneMix = 1, vocoderMix = 1;
+  bool enhance = false;
+  float enhanceAmount = 0.5f;
+  bool enhanceDynamicEq = false, enhanceDePlosive = false, enhanceDeClick = false;
+  bool enhanceExciter = false, enhanceRoomTail = false;
+  float enhanceDynamicEqAmount = 0.5f, enhanceDePlosiveAmount = 0.5f, enhanceDeClickAmount = 0.5f;
+  float enhanceExciterAmount = 0.35f, enhanceRoomTailAmount = 0.4f;
   // Pitch and formant are separate on purpose. Moving them together is what a
   // plain resampler does and what "chipmunk" was; moving them apart is what
   // makes a voice bigger or smaller without moving the note, and a note move
@@ -122,6 +143,10 @@ struct MicSettings {
   // reaches for retune speed and correction amount by name.
   float autoTuneSpeed = 0.5f;          // retune speed: 0 = ~200 ms glide, 1 = ~2 ms snap
   float autoTuneAmount = 1.0f;         // how far towards the note: 0 = none, 1 = all the way
+  float autoTuneHumanize = 0.f;        // retain up to 35 cents of natural pitch movement
+  float autoTuneVibrato = 0.f;         // fraction of detected vibrato retained
+  bool harmony = false;               // add a scale-aware upper harmony voice
+  float harmonyMix = 0.2f;
   std::string autoTuneKey = "c";       // root the scale is built on, one of keyNames()
   std::string autoTuneScale = "chromatic";  // which notes are allowed, one of scaleNames()
   // Optional absolute pitch classes. A non-empty set overrides key + scale,
@@ -132,15 +157,19 @@ struct MicSettings {
   bool operator==(const MicSettings& o) const {
     return studioMode == o.studioMode && enabled == o.enabled && voiceIsolation == o.voiceIsolation && voiceIsolationIntensity == o.voiceIsolationIntensity &&
            noiseGate == o.noiseGate && noiseGateIntensity == o.noiseGateIntensity && autoLevel == o.autoLevel &&
-           autoLevelIntensity == o.autoLevelIntensity && autoLevelRatio == o.autoLevelRatio &&
+           autoLevelIntensity == o.autoLevelIntensity && autoLevelRatio == o.autoLevelRatio && nrAlgorithm == o.nrAlgorithm &&
            autoLevelThreshold == o.autoLevelThreshold && glueComp == o.glueComp && glueCompIntensity == o.glueCompIntensity &&
-           deEsser == o.deEsser && deEsserIntensity == o.deEsserIntensity &&
-           highPass == o.highPass && humFilter == o.humFilter && limiter == o.limiter &&
+           compRatio == o.compRatio && compAttack == o.compAttack && compRelease == o.compRelease && compKnee == o.compKnee && compAutoMakeup == o.compAutoMakeup && compMakeupDb == o.compMakeupDb && compPeak == o.compPeak &&
+           deEsser == o.deEsser && deEsserIntensity == o.deEsserIntensity && deEsserCenter == o.deEsserCenter && deEsserBandwidth == o.deEsserBandwidth && deEsserSensitivity == o.deEsserSensitivity &&
+           highPass == o.highPass && humFilter == o.humFilter && speechAssist == o.speechAssist && keySuppression == o.keySuppression && floorAdapt == o.floorAdapt && limiter == o.limiter &&
            limiterBoost == o.limiterBoost && limiterCeiling == o.limiterCeiling &&
-           limiterRelease == o.limiterRelease && volume == o.volume &&
+           limiterRelease == o.limiterRelease && truePeak == o.truePeak && feedbackGuard == o.feedbackGuard && volume == o.volume &&
            eq == o.eq && chain == o.chain && voice == o.voice && space == o.space &&
-           tape == o.tape && ringMod == o.ringMod && megaphone == o.megaphone &&
-           tapeMix == o.tapeMix && ringModMix == o.ringModMix && megaphoneMix == o.megaphoneMix &&
+           tape == o.tape && ringMod == o.ringMod && megaphone == o.megaphone && vocoder == o.vocoder &&
+           tapeMix == o.tapeMix && ringModMix == o.ringModMix && megaphoneMix == o.megaphoneMix && vocoderMix == o.vocoderMix &&
+           enhance == o.enhance && enhanceAmount == o.enhanceAmount &&
+           enhanceDynamicEq == o.enhanceDynamicEq && enhanceDePlosive == o.enhanceDePlosive && enhanceDeClick == o.enhanceDeClick && enhanceExciter == o.enhanceExciter && enhanceRoomTail == o.enhanceRoomTail &&
+           enhanceDynamicEqAmount == o.enhanceDynamicEqAmount && enhanceDePlosiveAmount == o.enhanceDePlosiveAmount && enhanceDeClickAmount == o.enhanceDeClickAmount && enhanceExciterAmount == o.enhanceExciterAmount && enhanceRoomTailAmount == o.enhanceRoomTailAmount &&
            pitch == o.pitch && formant == o.formant && doubler == o.doubler && doublerMix == o.doublerMix &&
            slapDelay == o.slapDelay && longDelay == o.longDelay && slapDelayMix == o.slapDelayMix &&
            slapDelayTime == o.slapDelayTime && longDelayMix == o.longDelayMix && longDelayTime == o.longDelayTime &&
@@ -151,6 +180,7 @@ struct MicSettings {
            spaceDiffusion == o.spaceDiffusion && spaceLowCut == o.spaceLowCut &&
            spaceModRate == o.spaceModRate && spaceModDepth == o.spaceModDepth &&
            autoTune == o.autoTune && autoTuneSpeed == o.autoTuneSpeed && autoTuneAmount == o.autoTuneAmount &&
+           autoTuneHumanize == o.autoTuneHumanize && autoTuneVibrato == o.autoTuneVibrato && harmony == o.harmony && harmonyMix == o.harmonyMix &&
            autoTuneKey == o.autoTuneKey && autoTuneScale == o.autoTuneScale && autoTuneNotes == o.autoTuneNotes;
   }
   bool operator!=(const MicSettings& o) const { return !(*this == o); }
@@ -261,6 +291,7 @@ public:
   // Period of the last analysis in samples at the full rate; 0 when what it
   // heard was not a note (silence, a consonant, a keyboard).
   float period() const { return period_; }
+  float confidence() const { return confidence_; }
 
 private:
   void analyse();
@@ -271,7 +302,7 @@ private:
   // tuning. Both are YIN's own numbers, and they hold up on speech.
   static constexpr float kThresh = 0.15f, kVoiced = 0.45f;
   int rate_ = 48000, decim_ = 4, minLag_ = 24, maxLag_ = 172, fill_ = 0, phase_ = 0;
-  float dRate_ = 12000.f, period_ = 0;
+  float dRate_ = 12000.f, period_ = 0, confidence_ = 0;
   Biquad anti_;   // anti-alias, before throwing three samples in four away
   std::vector<float> w_, diff_, cum_;
 };
@@ -362,6 +393,20 @@ private:
   float damp_ = 0.55f;
 };
 
+// Fixed 16-band envelope vocoder with a continuously running saw carrier.
+class Vocoder {
+public:
+  void init(int rate);
+  void reset();
+  void process(float* x, int n, float mix);
+private:
+  static constexpr int Bands = 16;
+  int rate_ = 48000;
+  float phase_ = 0;
+  Biquad analysis_[Bands], synthesis_[Bands];
+  float envelope_[Bands]{};
+};
+
 // ---------------------------------------------------------------------------
 
 // The whole chain. Owned and driven by the PipeWire capture callback in
@@ -376,6 +421,12 @@ public:
   // Peak levels of the last blocks, 0..1, for the panel's meter (any thread).
   float inLevel() const { return inLevel_.load(); }
   float outLevel() const { return outLevel_.load(); }
+  float pitchHz() const { return pitchHz_.load(); }
+  float pitchConfidence() const { return pitchConfidence_.load(); }
+  float correctedPitchHz() const { return correctedPitchHz_.load(); }
+  bool noiseReady() const { return studio_.readyForNoise(); }
+  const MicMetrics& metrics() const { return metrics_; }
+  MicMetrics& metrics() { return metrics_; }
   void clearLevels() { inHold_ = outHold_ = 0; inLevel_ = 0; outLevel_ = 0; }
 
 private:
@@ -383,6 +434,7 @@ private:
   float snapHz(float f) const;   // nearest frequency the current scale allows
 
   MicSettings s_;
+  InterSampleGuard truePeakGuard_;
   int rate_ = 48000;
   bool dirty_ = true;
   bool inited_ = false;   // the buffers below are sized for rate_
@@ -397,14 +449,18 @@ private:
   static constexpr int kHum = 4;
   Biquad hum_[kHum];
   StudioDynamics studio_;
+  SpeechProcessor speech_;
   StudioDeEsser studioEss_;
   SpectralDenoise denoise_;
   FormantShifter formant_;
   PitchTracker tracker_;
   PitchCorrector corrector_;
+  PitchCorrector harmonyCorrector_;
   Doubler doubler_;
   Space space_;
   VocalDelay delay_;
+  EnhanceProcessor enhance_;
+  Vocoder vocoder_;
   float gateEnv_ = 0, gateGain_ = 0;      // envelope follower and the gate's current gain
   float compEnv_ = 0, compGain_ = 1, glueEnv_ = 0, glueGain_ = 1;
   float essHi_ = 0, essAll_ = 0, essGain_ = 1;   // de-esser: high band, whole band, current cut
@@ -422,6 +478,7 @@ private:
   // a block bigger than this simply runs without its mix rather than allocating
   // inside the callback.
   std::vector<float> dry_;
+  std::vector<float> harmony_;
   float pitchRatio_ = 1, formantRatio_ = 1;   // from the Pitch / Formant knobs
   // Auto-tune: the correction being applied, the period it splices on (smoothed,
   // because that is the distance between the corrector's heads), how far towards
@@ -429,6 +486,8 @@ private:
   float tuneRatio_ = 1, tunePeriod_ = 0, tuneAmount_ = 1, tuneTau_ = 0.01f;
   bool tuneMask_[12] = { false };   // pitch classes the key and scale allow
   std::atomic<float> inLevel_{0}, outLevel_{0};
+  std::atomic<float> pitchHz_{0}, pitchConfidence_{0}, correctedPitchHz_{0};
+  MicMetrics metrics_;
   // Level meters decay so a short peak stays readable in the panel.
   float inHold_ = 0, outHold_ = 0;
 };

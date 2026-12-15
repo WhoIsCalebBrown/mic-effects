@@ -26,6 +26,8 @@ jobs:
           ' manifest.json
           test -f "$(jq -r .entryPoints.service manifest.json)"
           test -f "$(jq -r .entryPoints.barWidget manifest.json)"
+      - name: Check CLI and panel catalog synchronization
+        run: node scripts/catalog.cjs && git diff --exit-code -- plugin/catalog.json scripts/factory-presets.json
       - name: Check shell scripts
         run: shellcheck install.sh scripts/mic-effects-hide
       - name: Test microphone visibility
@@ -40,6 +42,8 @@ jobs:
       - name: Build and test daemon with Arch RNNoise 0.2
         run: |
           docker run --rm -v "$PWD:/src" -w /src archlinux:base bash -ec '
-            pacman -Syu --noconfirm --needed gcc make pkgconf libpipewire rnnoise
+            pacman -Syu --noconfirm --needed gcc make pkgconf libpipewire rnnoise python python-numpy
             make -C daemon all test -j2
+            python -B tests/tst_persistence.py daemon/build/mic-effects-server
+            python -B -m unittest tests/tst_mic_effects_cli.py tests/tst_midi_notes.py tests/tst_mic_lab.py
           '

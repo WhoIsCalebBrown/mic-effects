@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Private microphone lab helpers. Capture is explicit; no virtual mic is used."""
+import argparse, array, json, math, os, pathlib, shutil, signal, stat, subprocess, sys, tempfile, wave
+
+RATE = 48000
+
+def validate_source(source):
+    s = (source or '').lower()
+    if not s or 'mic-effects' in s or s.endswith('.monitor') or 'monitor' in s:
+        raise ValueError('select a physical microphone source (monitors and mic-effects are not accepted)')
+    return source
+
+def capture_command(recorder, args):
+    validate_source(args.source)
+    if pathlib.Path(recorder).name == 'pw-record':
+        return [recorder, '--raw', '--rate', str(RATE), '--channels', '2', '--format', 'f32', '--target', args.source, '-']
+    return [recorder, '--rate='+str(RATE), '--channels=2', '--format=float32le', '--device', args.source]
+
+def play_command(player):
+    # No target means pw-play uses the user's default speaker sink.
+    return [player, '--raw', '--rate', str(RATE), '--channels', '1', '--format', 'f32', '-']
+
+def play_file(player, path, loop=False):
+    command=play_command(player)
+    child=[None]
+    def stop(_sig, _frame):
+        if child[0] and child[0].poll() is None:
+            child[0].terminate()
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGINT, stop)
+    with open(path,'rb') as source:
+        while True:
+            source.seek(0)
+            child[0]=subprocess.Popen(command,stdin=source)
+            rc=child[0].wait()
+            if rc: raise subprocess.CalledProcessError(rc,command)
+            if not loop: return
+
+def _levels(samples, rate):
+    import numpy as np
+    x = np.asarray(samples, dtype=np.float64)
+    if x.size == 0: raise ValueError('empty recording')
+    n = max(1, rate // 10)
+    padded = np.pad(x, (0, (-len(x)) % n))
+    frames = padded.reshape(-1, n)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    return 20*np.log10(np.maximum(rms, 1e-8)), x
+
+def analyze(samples, rate=RATE):
+    levels, x = _levels(samples, rate)
+    import numpy as np
+    floor = float(np.percentile(levels, 20)); active = levels[levels > floor + 8]
+    voice = float(np.mean(active)) if active.size else float(np.max(levels))
+    peak = float(np.max(np.abs(x)))
+    return {'noiseFloorDb': round(floor,1), 'voiceLevelDb': round(voice,1), 'peakDbfs': round(20*math.log10(max(peak,1e-8)),1),
+            'gainDb': round(max(-12,min(18,-18-voice)),1), 'gateThreshold': round(max(0,min(1,(floor+60)/45)),3),
+            'eq':[{'type':'highpass','freq':90,'gain':0}], 'deEsser':0.0}
+
+def recommend(profiles, rate=RATE):
+    import numpy as np
+    required = ('room','quiet','normal','loud','keyboard','sibilance')
+    missing = [k for k in required if k not in profiles]
+    if missing: raise ValueError('missing calibration recordings: '+', '.join(missing))
+    metrics = {k: analyze(profiles[k], rate) for k in required}
+    room = metrics['room']['noiseFloorDb']; quiet = metrics['quiet']['voiceLevelDb']; loud = metrics['loud']['voiceLevelDb']
+    # Welch-like mean spectrum contrasts sibilance against its low-frequency speech energy.
+    sib = np.asarray(profiles['sibilance'], dtype=np.float64)
+    if sib.size < 32: raise ValueError('sibilance recording is too short')
+    spec = np.mean(np.abs(np.fft.rfft(np.array_split(sib[:(len(sib)//2048)*2048], max(1,len(sib)//2048)), axis=1))**2, axis=0)
+    freqs = np.fft.rfftfreq(min(2048, len(sib)), 1/rate) if len(sib)<2048 else np.fft.rfftfreq(2048,1/rate)
+    band = (freqs >= 3000) & (freqs <= 10000)
+    sibilant_frequency = float(freqs[band][np.argmax(spec[band])]) if np.any(band) else 6000.0
+    keyboard_level = metrics['keyboard']['voiceLevelDb']
+    threshold_db = min(-12.0, max(-65.0, (room + keyboard_level)/2 + 3))
+    normal = metrics['normal']['voiceLevelDb']
+    headroom = -metrics['loud']['peakDbfs']
+    gain = max(-12.0, min(headroom-6, 12.0, -26.0-normal))
+    ratio = max(1.2, min(4.0, 1.0 + max(0,loud-quiet)/18.0))
+    return {'headroomDb':headroom, 'compressorDb':round(max(-48,min(-14,normal-5)),1), 'noiseFloorDb':room,'gainDb':round(gain,1),'compressorRatio':round(ratio,2),
+            'gateThresholdDb':round(threshold_db,1),'sibilantFrequency':round(sibilant_frequency),
+            'deEsser':round(max(0.1,min(0.8,(metrics['sibilance']['voiceLevelDb']-room)/80)),2), 'profiles':metrics}
+
+def loudness_match(reference, processed):
+    if not reference or not processed: return list(processed),1.0
+    rms=lambda x: math.sqrt(sum(float(v)*float(v) for v in x)/len(x))
+    gain=max(.25,min(4.0,rms(reference)/max(rms(processed),1e-7))); peak=max(abs(float(v)) for v in processed)*gain
+    if peak>.98: gain*=.98/peak
+    return [max(-.98,min(.98,float(v)*gain)) for v in processed],gain
+
+def read_raw(path):
+    data=pathlib.Path(path).read_bytes()
+    if not data or len(data)%4: raise ValueError('float32 recording is empty or truncated')
+    vals=array.array('f'); vals.frombytes(data)
+    if sys.byteorder!='little': vals.byteswap()
+    return vals
+
+def _private_dir(path):
+    path=pathlib.Path(path); path.mkdir(mode=0o700,parents=True,exist_ok=True)
+    info=os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError('temporary directory must be owned by you and private (0700)')
+    return path
+
+def _atomic_bytes(path, data):
+    path=pathlib.Path(path); parent=_private_dir(path.parent)
+    fd,tmp=tempfile.mkstemp(prefix='.miclab-',dir=str(parent))
+    try:
+        os.fchmod(fd,0o600)
+        with os.fdopen(fd,'wb') as f: f.write(data); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp,path)
+    finally:
+        try: os.unlink(tmp)
+        except FileNotFoundError: pass
+
+def _clear_private_output(path):
+    path=pathlib.Path(path); _private_dir(path.parent)
+    try:
+        info=os.lstat(path)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid(): raise RuntimeError('refusing to replace an unsafe lab output')
+        path.unlink()
+    except FileNotFoundError: pass
+
+def stereo_to_mono(samples, channel='mono'):
+    if channel not in ('mono', 'left', 'right'):
+        raise ValueError('channel must be mono, left, or right')
+    if len(samples) % 2:
+        raise ValueError('stereo recording has an incomplete frame')
+    index = 1 if channel == 'right' else 0
+    return array.array('f', (float(samples[i + index]) for i in range(0, len(samples), 2)))
+
+def capture(args):
+    validate_source(args.source)
+    _clear_private_output(args.output)
+    recorder=shutil.which('pw-record')
+    if not recorder: raise RuntimeError('pw-record is required for explicit microphone capture')
+    cmd=capture_command(recorder,args)
+    proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    def cancel(*_):
+        proc.terminate()
+        try: proc.wait(timeout=1)
+        except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+        raise SystemExit(1)
+    signal.signal(signal.SIGTERM, cancel)
+    try: out,err=proc.communicate(timeout=args.seconds)
+    except subprocess.TimeoutExpired:
+        proc.send_signal(signal.SIGINT)
+        try: out,err=proc.communicate(timeout=3)
+        except subprocess.TimeoutExpired: proc.kill(); out,err=proc.communicate()
+    if proc.returncode not in (0,-signal.SIGINT,128+signal.SIGINT): raise RuntimeError('pw-record failed: '+err.decode(errors='replace').strip())
+    if len(out)<RATE*4: raise RuntimeError('capture returned no usable audio')
+    raw=array.array('f'); raw.frombytes(out[:len(out)//4*4])
+    if sys.byteorder!='little': raw.byteswap()
+    mono=stereo_to_mono(raw,args.channel)
+    if sys.byteorder!='little': mono.byteswap()
+    _atomic_bytes(args.output,mono.tobytes()); print("Take ready")
+
+def write_wav(path,samples,rate=RATE):
+    path=pathlib.Path(path); parent=path.parent
+    if not parent.is_dir(): raise ValueError('export folder does not exist')
+    fd,tmp=tempfile.mkstemp(prefix='.miclab-',suffix='.wav',dir=str(parent)); os.close(fd)
+    try:
+        with wave.open(tmp,'wb') as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+            data=array.array('h',(int(max(-1,min(1,float(x)))*32767) for x in samples))
+            if sys.byteorder!='little': data.byteswap()
+            w.writeframes(data.tobytes())
+        os.chmod(tmp,0o600); os.replace(tmp,path)
+    finally:
+        try: os.unlink(tmp)
+        except FileNotFoundError: pass
+
+def isolate(samples, center, width):
+    """Audition only the selected frequency range in a saved take, not the call."""
+    import numpy as np
+    x = np.asarray(samples, dtype=float)
+    freqs = np.fft.rfftfreq(x.size, 1 / RATE)
+    distance = np.abs(freqs - np.clip(center, 20, 20000)) / np.clip(width, 10, 20000)
+    mask = np.clip((.6-distance)*5, 0, 1)
+    out = np.fft.irfft(np.fft.rfft(x)*mask, n=x.size)
+    return np.clip(out, -.9, .9).astype('<f4')
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='command',required=True)
+    c=sub.add_parser('capture'); c.add_argument('output'); c.add_argument('--seconds',type=int,choices=range(10,31),required=True); c.add_argument('--source',required=True); c.add_argument('--channel',choices=('mono','left','right'),default='mono')
+    a=sub.add_parser('analyze'); a.add_argument('input')
+    e=sub.add_parser('export'); e.add_argument('input'); e.add_argument('output')
+    pl=sub.add_parser('play'); pl.add_argument('input'); pl.add_argument('--loop',action='store_true')
+    cal=sub.add_parser('recommend'); cal.add_argument('directory')
+    clean=sub.add_parser('cleanup'); clean.add_argument('directory')
+    r=sub.add_parser('render'); r.add_argument('input'); r.add_argument('output'); r.add_argument('--settings-json',required=True)
+    solo=sub.add_parser('solo'); solo.add_argument('input'); solo.add_argument('output')
+    solo.add_argument('center',type=float); solo.add_argument('width',type=float)
+    args=p.parse_args()
+    if args.command=='capture': capture(args)
+    elif args.command=='solo':
+        _clear_private_output(args.output)
+        _atomic_bytes(args.output,isolate(read_raw(args.input),args.center,args.width).tobytes())
+        print('Audition ready · Play processed')
+    elif args.command=='analyze': print(json.dumps(analyze(read_raw(args.input))))
+    elif args.command=='export': write_wav(args.output,read_raw(args.input)); print('WAV exported')
+    elif args.command=='recommend':
+        d=pathlib.Path(args.directory); names={'room':'room-noise','quiet':'quiet-voice','normal':'normal-voice','loud':'loud-voice','sibilance':'sibilance','keyboard':'keyboard'}
+        print(json.dumps(recommend({k:read_raw(d/(v+'.raw')) for k,v in names.items()})))
+    elif args.command=='cleanup':
+        d=pathlib.Path(args.directory).resolve(); runtime=pathlib.Path(os.environ.get('XDG_RUNTIME_DIR','/dev/shm')).resolve()
+        if d.parent!=runtime or d.name!='mic-effects-lab-'+(os.environ.get('USER') or 'user'): raise RuntimeError('refusing cleanup outside the private lab directory')
+        if d.exists():
+            info=os.lstat(d)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077: raise RuntimeError('lab directory ownership or permissions are unsafe')
+            shutil.rmtree(d)
+    elif args.command=='play':
+        player=shutil.which('pw-play')
+        if not player: raise RuntimeError('pw-play is required for local playback')
+        play_file(player,args.input,args.loop)
+    elif args.command=='render':
+        _clear_private_output(args.output)
+        home=os.environ.get('HOME',''); daemon=shutil.which('mic-effects-server') or os.path.join(home,'.local/lib/mic-effects/mic-effects-server')
+        if not os.path.isfile(daemon): raise RuntimeError('mic-effects-server render command unavailable')
+        settings=json.loads(args.settings_json)
+        with open(args.input,'rb') as src: result=subprocess.run([daemon,'render'],input=json.dumps(settings).encode()+b'\n'+src.read(),stdout=subprocess.PIPE,check=True)
+        rendered=array.array('f'); rendered.frombytes(result.stdout)
+        if sys.byteorder!='little': rendered.byteswap()
+        matched,gain=loudness_match(read_raw(args.input),rendered)
+        out=array.array('f',matched)
+        if sys.byteorder!='little': out.byteswap()
+        _atomic_bytes(args.output,out.tobytes()); print('Offline render ready · match %.2f×'%gain)
+    return 0
+
+if __name__=='__main__':
+    try: raise SystemExit(main())
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as e: print(str(e),file=sys.stderr); raise SystemExit(1)

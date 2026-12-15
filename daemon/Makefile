@@ -10,18 +10,21 @@ BIN := $(BUILD)/mic-effects-server
 
 all: $(BIN)
 
-test: $(BUILD)/tst_studio $(BUILD)/tst_pitch_bypass $(BUILD)/tst_audio_ring
-	$(BUILD)/tst_studio
-	$(BUILD)/tst_pitch_bypass
-	$(BUILD)/tst_audio_ring
+TESTS := $(patsubst ../tests/%.cpp,$(BUILD)/%,$(wildcard ../tests/tst_*.cpp))
+test: $(TESTS)
+	@set -e; for test in $(TESTS); do echo "Running $$test"; "$$test"; done
 
-$(BUILD)/tst_audio_ring: ../tests/tst_audio_ring.cpp src/audio_ring.hpp
-	@mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -o $@ ../tests/tst_audio_ring.cpp
+# Optional end-to-end audio test using an isolated PipeWire and JACK session.
+test-guitarix: $(BIN) $(BUILD)/guitarix-tone
+	dbus-run-session -- python3 ../tests/tst_guitarix_mix.py "$(BIN)" "$(BUILD)/guitarix-tone"
 
-$(BUILD)/tst_studio $(BUILD)/tst_pitch_bypass: $(BUILD)/%: ../tests/%.cpp src/mic.cpp src/mic.hpp src/studio.hpp
+$(BUILD)/guitarix-tone: ../tests/guitarix_tone.cpp
 	@mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -o $@ $< src/mic.cpp -lrnnoise
+	$(CXX) $(CXXFLAGS) -o $@ $< $(shell pkg-config --cflags --libs jack)
+
+$(BUILD)/tst_%: ../tests/tst_%.cpp $(BUILD)/mic.o src/*.hpp
+	@mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) -o $@ $< $(BUILD)/mic.o -lrnnoise
 
 $(BIN): $(OBJ)
 	$(CXX) -o $@ $^ $(LDFLAGS)
@@ -33,4 +36,4 @@ $(BUILD)/%.o: src/%.cpp src/*.hpp
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all clean test
+.PHONY: all clean test test-guitarix

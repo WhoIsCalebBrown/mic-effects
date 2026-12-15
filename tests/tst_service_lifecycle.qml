@@ -103,4 +103,10 @@ TestCase {
     installer.exited(0)
     tryCompare(daemon, "signals", 1, 1200)
   }
+  function test_passiveBridgeDoesNotSpawn() {
+    var bridge = createTemporaryObject(serviceComponent, this, { passive: true })
+    verify(bridge && bridge.connected)
+    for (var i = 0; i < bridge.children.length; ++i)
+      if (bridge.children[i].command) compare(bridge.children[i].starts, 0)
+  }
 }

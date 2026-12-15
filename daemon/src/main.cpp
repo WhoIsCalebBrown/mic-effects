@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <iostream>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -24,6 +25,7 @@
 #include <thread>
 
 #include "audio.hpp"
+#include "latency.hpp"
 #include "json.hpp"
 #include "server.hpp"
 
@@ -99,16 +101,25 @@ json settingsToJson(const MicSettings& s) {
   return {{"enabled", s.enabled}, {"studioMode", s.studioMode}, {"voiceIsolation", s.voiceIsolation}, {"voiceIsolationIntensity", s.voiceIsolationIntensity},
           {"noiseGate", s.noiseGate}, {"noiseGateIntensity", s.noiseGateIntensity},
           {"autoLevel", s.autoLevel}, {"autoLevelIntensity", s.autoLevelIntensity},
-          {"autoLevelRatio", s.autoLevelRatio}, {"autoLevelThreshold", s.autoLevelThreshold},
+          {"autoLevelRatio", s.autoLevelRatio}, {"autoLevelThreshold", s.autoLevelThreshold}, {"nrAlgorithm", s.nrAlgorithm},
+          {"compRatio", s.compRatio}, {"compAttack", s.compAttack}, {"compRelease", s.compRelease}, {"compKnee", s.compKnee}, {"compAutoMakeup", s.compAutoMakeup}, {"compMakeupDb", s.compMakeupDb}, {"compPeak", s.compPeak},
           {"glueComp", s.glueComp}, {"glueCompIntensity", s.glueCompIntensity},
           {"deEsser", s.deEsser}, {"deEsserIntensity", s.deEsserIntensity},
-          {"humFilter", s.humFilter}, {"highPass", s.highPass},
+          {"deEsserCenter", s.deEsserCenter}, {"deEsserBandwidth", s.deEsserBandwidth}, {"deEsserSensitivity", s.deEsserSensitivity},
+          {"humFilter", s.humFilter}, {"speechAssist", s.speechAssist}, {"keySuppression", s.keySuppression}, {"floorAdapt", s.floorAdapt}, {"highPass", s.highPass},
           {"limiter", s.limiter}, {"limiterBoost", s.limiterBoost},
           {"limiterCeiling", s.limiterCeiling}, {"limiterRelease", s.limiterRelease},
+          {"truePeak", s.truePeak}, {"feedbackGuard", s.feedbackGuard},
           {"volume", s.volume},
           {"eq", eqToJson(s.eq)}, {"chain", s.chain}, {"voice", s.voice}, {"space", s.space},
-          {"tape", s.tape}, {"ringMod", s.ringMod}, {"megaphone", s.megaphone},
-          {"tapeMix", s.tapeMix}, {"ringModMix", s.ringModMix}, {"megaphoneMix", s.megaphoneMix},
+          {"tape", s.tape}, {"ringMod", s.ringMod}, {"megaphone", s.megaphone}, {"vocoder", s.vocoder},
+          {"tapeMix", s.tapeMix}, {"ringModMix", s.ringModMix}, {"megaphoneMix", s.megaphoneMix}, {"vocoderMix", s.vocoderMix},
+          {"enhance", s.enhance}, {"enhanceAmount", s.enhanceAmount},
+          {"enhanceDynamicEq", s.enhanceDynamicEq}, {"enhanceDynamicEqAmount", s.enhanceDynamicEqAmount},
+          {"enhanceDePlosive", s.enhanceDePlosive}, {"enhanceDePlosiveAmount", s.enhanceDePlosiveAmount},
+          {"enhanceDeClick", s.enhanceDeClick}, {"enhanceDeClickAmount", s.enhanceDeClickAmount},
+          {"enhanceExciter", s.enhanceExciter}, {"enhanceExciterAmount", s.enhanceExciterAmount},
+          {"enhanceRoomTail", s.enhanceRoomTail}, {"enhanceRoomTailAmount", s.enhanceRoomTailAmount},
           {"pitch", s.pitch}, {"formant", s.formant}, {"doubler", s.doubler}, {"doublerMix", s.doublerMix},
           {"slapDelay", s.slapDelay}, {"slapDelayMix", s.slapDelayMix}, {"slapDelayTime", s.slapDelayTime},
           {"longDelay", s.longDelay}, {"longDelayMix", s.longDelayMix}, {"longDelayTime", s.longDelayTime},
@@ -118,6 +129,8 @@ json settingsToJson(const MicSettings& s) {
           {"spacePreDelay", s.spacePreDelay}, {"spaceMod", s.spaceMod}, {"spaceDiffusion", s.spaceDiffusion},
           {"spaceLowCut", s.spaceLowCut}, {"spaceModRate", s.spaceModRate}, {"spaceModDepth", s.spaceModDepth},
           {"autoTune", s.autoTune}, {"autoTuneSpeed", s.autoTuneSpeed}, {"autoTuneAmount", s.autoTuneAmount},
+          {"autoTuneHumanize", s.autoTuneHumanize}, {"autoTuneVibrato", s.autoTuneVibrato},
+          {"harmony", s.harmony}, {"harmonyMix", s.harmonyMix},
           {"autoTuneKey", s.autoTuneKey}, {"autoTuneScale", s.autoTuneScale},
           {"autoTuneNotes", s.autoTuneNotes}};
 }
@@ -131,6 +144,10 @@ void settingsFromJson(const json& value, MicSettings& s) {
     if (!value.contains(key) || !value[key].is_number()) return;
     float v = value[key].get<float>();
     if (std::isfinite(v)) target = std::clamp(v, 0.f, 1.f);
+  };
+  auto bounded = [&](const char* key, float& target, float lo, float hi) {
+    if (!value.contains(key) || !value[key].is_number()) return;
+    float v = value[key].get<float>(); if (std::isfinite(v)) target = std::clamp(v, lo, hi);
   };
   auto semitone = [&](const char* key, float& target) {
     if (!value.contains(key) || !value[key].is_number()) return;
@@ -149,16 +166,30 @@ void settingsFromJson(const json& value, MicSettings& s) {
   const bool hadAutoLevelThreshold = value.contains("autoLevelThreshold");
   unit("autoLevelIntensity", s.autoLevelIntensity);
   unit("autoLevelRatio", s.autoLevelRatio);
+  if (hadAutoLevelRatio) s.compRatio = 0;
+  bounded("compRatio", s.compRatio, 0.f, 20.f);
+  if (s.compRatio < 1.f) s.compRatio = 0;
   unit("autoLevelThreshold", s.autoLevelThreshold);
+  bounded("compAttack", s.compAttack, .1f, 100.f); bounded("compRelease", s.compRelease, 10.f, 1000.f);
+  bounded("compKnee", s.compKnee, 0.f, 12.f); bounded("compMakeupDb", s.compMakeupDb, 0.f, 18.f);
+  boolean("compAutoMakeup", s.compAutoMakeup); boolean("compPeak", s.compPeak);
+  if (value.contains("nrAlgorithm") && value["nrAlgorithm"].is_string()) {
+    const auto a = value["nrAlgorithm"].get<std::string>();
+    if (a == "auto" || a == "classic" || a == "rnnoise" || a == "off") s.nrAlgorithm = a;
+  }
   // Old configs and clients used one value for both knobs. Preserve their
   // sound until either of the new independent controls is explicitly set.
   if (hadLegacyAutoLevel && !hadAutoLevelRatio) s.autoLevelRatio = s.autoLevelIntensity;
   if (hadLegacyAutoLevel && !hadAutoLevelThreshold) s.autoLevelThreshold = s.autoLevelIntensity;
   boolean("glueComp", s.glueComp); unit("glueCompIntensity", s.glueCompIntensity);
   boolean("deEsser", s.deEsser); unit("deEsserIntensity", s.deEsserIntensity);
+  bounded("deEsserCenter", s.deEsserCenter, 2500.f, 10000.f); bounded("deEsserBandwidth", s.deEsserBandwidth, 500.f, 8000.f);
+  unit("deEsserSensitivity", s.deEsserSensitivity);
   boolean("highPass", s.highPass); boolean("humFilter", s.humFilter);
+  boolean("speechAssist", s.speechAssist); boolean("keySuppression", s.keySuppression); boolean("floorAdapt", s.floorAdapt);
   boolean("limiter", s.limiter); unit("limiterBoost", s.limiterBoost);
   unit("limiterCeiling", s.limiterCeiling); unit("limiterRelease", s.limiterRelease);
+  boolean("truePeak", s.truePeak); boolean("feedbackGuard", s.feedbackGuard);
   unit("volume", s.volume);
   string("voice", s.voice); string("space", s.space);
   if (value.contains("eq")) eqFromJson(value["eq"], s.eq);
@@ -174,8 +205,14 @@ void settingsFromJson(const json& value, MicSettings& s) {
       if (std::find(chain.begin(), chain.end(), id) == chain.end()) chain.push_back(id);
     s.chain = chain;
   }
-  boolean("tape", s.tape); boolean("ringMod", s.ringMod); boolean("megaphone", s.megaphone);
-  unit("tapeMix", s.tapeMix); unit("ringModMix", s.ringModMix); unit("megaphoneMix", s.megaphoneMix);
+  boolean("tape", s.tape); boolean("ringMod", s.ringMod); boolean("megaphone", s.megaphone); boolean("vocoder", s.vocoder);
+  unit("tapeMix", s.tapeMix); unit("ringModMix", s.ringModMix); unit("megaphoneMix", s.megaphoneMix); unit("vocoderMix", s.vocoderMix);
+  boolean("enhance", s.enhance); unit("enhanceAmount", s.enhanceAmount);
+  boolean("enhanceDynamicEq", s.enhanceDynamicEq); unit("enhanceDynamicEqAmount", s.enhanceDynamicEqAmount);
+  boolean("enhanceDePlosive", s.enhanceDePlosive); unit("enhanceDePlosiveAmount", s.enhanceDePlosiveAmount);
+  boolean("enhanceDeClick", s.enhanceDeClick); unit("enhanceDeClickAmount", s.enhanceDeClickAmount);
+  boolean("enhanceExciter", s.enhanceExciter); unit("enhanceExciterAmount", s.enhanceExciterAmount);
+  boolean("enhanceRoomTail", s.enhanceRoomTail); unit("enhanceRoomTailAmount", s.enhanceRoomTailAmount);
   semitone("pitch", s.pitch); semitone("formant", s.formant); boolean("doubler", s.doubler); unit("doublerMix", s.doublerMix);
   boolean("slapDelay", s.slapDelay); unit("slapDelayMix", s.slapDelayMix); unit("slapDelayTime", s.slapDelayTime);
   boolean("longDelay", s.longDelay); unit("longDelayMix", s.longDelayMix); unit("longDelayTime", s.longDelayTime);
@@ -188,6 +225,8 @@ void settingsFromJson(const json& value, MicSettings& s) {
   unit("spaceModDepth", s.spaceModDepth);
   if (!hadModDepth && value.contains("spaceMod")) s.spaceModDepth = s.spaceMod;
   boolean("autoTune", s.autoTune); unit("autoTuneSpeed", s.autoTuneSpeed); unit("autoTuneAmount", s.autoTuneAmount);
+  unit("autoTuneHumanize", s.autoTuneHumanize); unit("autoTuneVibrato", s.autoTuneVibrato);
+  boolean("harmony", s.harmony); unit("harmonyMix", s.harmonyMix);
   string("autoTuneKey", s.autoTuneKey); string("autoTuneScale", s.autoTuneScale);
   if (value.contains("autoTuneNotes") && value["autoTuneNotes"].is_array()) {
     std::vector<std::string> notes;
@@ -251,6 +290,9 @@ struct Config {
   bool muted = false;
   bool listen = true;
   bool sameForAll = true;
+  bool guitarixEnabled = false;
+  float guitarixGain = 0.5f;
+  std::string micChannel = "mono";
   MicSettings settings;
   std::map<std::string, MicSettings> settingsBySource;
   struct UserPreset {
@@ -261,6 +303,19 @@ struct Config {
   // The daemon does not own that built-in list: the UI decides how to merge it.
   std::map<std::string, UserPreset> userPresets;
 };
+
+void readMixRouting(const json& value, Config& config) {
+  if (value.contains("guitarixEnabled") && value["guitarixEnabled"].is_boolean())
+    config.guitarixEnabled = value["guitarixEnabled"];
+  if (value.contains("guitarixGain") && value["guitarixGain"].is_number()) {
+    float gain = value["guitarixGain"].get<float>();
+    if (std::isfinite(gain)) config.guitarixGain = std::clamp(gain, 0.f, 1.f);
+  }
+  if (value.contains("micChannel")) {
+    const auto& channel = value["micChannel"];
+    if (channel == "mono" || channel == "left" || channel == "right") config.micChannel = channel;
+  }
+}
 
 bool validPresetKey(const std::string& key) {
   if (key.empty() || key.size() > 48) return false;
@@ -295,6 +350,7 @@ void loadConfig(Config& config) {
   if (!input) return;
   try {
     json value = json::parse(input);
+    readMixRouting(value, config);
     if (value.contains("label") && value["label"].is_string()) config.label = value["label"];
     if (value.contains("source") && value["source"].is_string()) config.source = value["source"];
     if (value.contains("resolved") && value["resolved"].is_string()) config.resolved = value["resolved"];
@@ -324,24 +380,46 @@ void loadConfig(Config& config) {
   }
 }
 
-void saveConfig(const Config& config) {
+bool saveConfig(const Config& config) {
   json bySource = json::object();
   for (const auto& [name, settings] : config.settingsBySource) bySource[name] = settingsToJson(settings);
   json presets = json::array();
   for (const auto& [key, preset] : config.userPresets)
     presets.push_back({{"key", key}, {"name", preset.name}, {"settings", settingsToJson(preset.settings)}});
-  json value = {{"label", config.label}, {"source", config.source}, {"resolved", config.resolved},
+  json value = {{"schemaVersion", 2}, {"label", config.label}, {"source", config.source}, {"resolved", config.resolved},
                 {"muted", config.muted}, {"listen", config.listen}, {"sameForAll", config.sameForAll},
+                {"guitarixEnabled", config.guitarixEnabled}, {"guitarixGain", config.guitarixGain},
+                {"micChannel", config.micChannel},
                 {"settings", settingsToJson(config.settings)}, {"settingsBySource", bySource},
                 {"userPresets", presets}};
   std::string directory = config.path.substr(0, config.path.rfind('/'));
   std::error_code directoryError;
   std::filesystem::create_directories(directory, directoryError);
-  if (directoryError) return;
-  std::string temporary = config.path + ".tmp";
-  { std::ofstream output(temporary); output << value.dump(2) << "\n"; }
-  chmod(temporary.c_str(), 0600);
-  rename(temporary.c_str(), config.path.c_str());
+  if (directoryError) return false;
+  std::string bytes = value.dump(2) + "\n";
+  std::string temporary = config.path + ".tmp.XXXXXX";
+  int fd = mkstemp(temporary.data());  // 0600, exclusive, same filesystem
+  if (fd < 0) return false;
+  size_t offset = 0;
+  while (offset < bytes.size()) {
+    ssize_t n = write(fd, bytes.data()+offset, bytes.size()-offset);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    offset += size_t(n);
+  }
+  bool ok = offset == bytes.size() && fsync(fd) == 0;
+  if (close(fd) != 0) ok = false;
+  // Keep the previous inode until the next successful replacement. A hard
+  // link cannot expose a half-written backup, and rename never truncates it.
+  const std::string backup = config.path + ".bak";
+  const std::string previous = temporary + ".previous";
+  if (ok && link(config.path.c_str(), previous.c_str()) == 0) {
+    ok = rename(previous.c_str(), backup.c_str()) == 0;
+    unlink(previous.c_str());
+  } else if (ok && errno != ENOENT) ok = false;
+  if (ok) ok = rename(temporary.c_str(), config.path.c_str()) == 0;
+  if (!ok) unlink(temporary.c_str());
+  return ok;
 }
 
 class Daemon {
@@ -378,6 +456,8 @@ class Daemon {
       bool publish = dirty_.exchange(false);
       {
         std::lock_guard<std::mutex> guard(mutex_);
+        bool available = audio_.guitarixAvailable();
+        if (available != guitarixAvailable_) { guitarixAvailable_ = available; publish = true; }
         if (newStatus != status_) { status_ = newStatus; publish = true; }
         if (newHidden != hidden_) { hidden_ = std::move(newHidden); publish = true; }
         std::string selected = selectedSource();
@@ -418,11 +498,16 @@ class Daemon {
     return found->second;
   }
 
+  bool muted() const { return holdClient_ >= 0 ? holdMuted_ : config_.muted; }
+
   void pushSettings() {
-    audio_.setMuted(config_.muted);
+    audio_.setMuted(muted());
     audio_.setListen(config_.listen && monitor_);
     audio_.setSource(config_.source);
-    audio_.setSettings(effectiveSettings());
+    audio_.setGuitarixMix(config_.guitarixEnabled, config_.guitarixGain, config_.micChannel);
+    auto applied = effectiveSettings();
+    if (!midiNotes_.empty()) applied.autoTuneNotes = midiNotes_;
+    audio_.setSettings(applied);
     lastSource_ = selectedSource();
     lastSettings_ = effectiveSettings();
   }
@@ -437,15 +522,31 @@ class Daemon {
     for (const auto& source : audio_.sources())
       sources.push_back({{"name", source.name}, {"description", source.description}, {"bluetooth", source.bluetooth}, {"hidden", hidden(source.name)}});
     MicSourceInfo source = audio_.currentSource();
+    json preSpectrum = audio_.metrics().spectrum(), postSpectrum = audio_.metrics().outputSpectrum();
     json userPresets = json::array();
     for (const auto& [key, preset] : config_.userPresets)
       userPresets.push_back({{"key", key}, {"name", preset.name}, {"settings", settingsToJson(preset.settings)}});
-    json mic = {{"label", config_.label}, {"node", AudioEngine::kNodeName},
+    const auto& settings = effectiveSettings();
+    bool neuralWanted = settings.voiceIsolation && (settings.nrAlgorithm == "rnnoise" ||
+        (settings.studioMode && settings.nrAlgorithm == "auto"));
+    bool fallback = settings.enabled && ((settings.studioMode && audio_.rate() != 48000) ||
+        (neuralWanted && (audio_.rate() != 48000 || !audio_.noiseReady())));
+    json mic = {{"processingFallback", fallback}, {"label", config_.label}, {"node", AudioEngine::kNodeName},
                 {"source", {{"name", source.name}, {"description", source.description}, {"bluetooth", source.bluetooth}}},
                 {"sources", sources}, {"wanted", config_.source}, {"status", status_},
                 {"active", audio_.active()}, {"consumers", audio_.consumers()}, {"capturing", audio_.capturing()},
-                {"muted", config_.muted}, {"listen", config_.listen}, {"listening", audio_.listening()},
+                {"muted", muted()}, {"midiNotes", midiNotes_}, {"listen", config_.listen}, {"listening", audio_.listening()},
+                {"guitarixEnabled", config_.guitarixEnabled}, {"guitarixGain", config_.guitarixGain},
+                {"micChannel", config_.micChannel}, {"guitarixAvailable", guitarixAvailable_},
                 {"inLevel", audio_.inLevel()}, {"outLevel", audio_.outLevel()}, {"rate", audio_.rate()},
+                {"pitchHz", audio_.pitchHz()}, {"correctedPitchHz", audio_.correctedPitchHz()},
+                {"pitchConfidence", audio_.pitchConfidence()},
+                {"momentaryDbfs", audio_.momentaryDbfs()}, {"clipping", audio_.clipping()},
+                {"momentaryLufs", audio_.metrics().momentaryLufs()}, {"preSpectrum", preSpectrum}, {"postSpectrum", postSpectrum},
+                {"compressorReductionDb", audio_.metrics().compressorReductionDb()},
+                {"noiseReductionDb", audio_.metrics().noiseReductionDb()}, {"speechProbability", audio_.metrics().speechProbability()},
+                {"deEsserReductionDb", audio_.metrics().deEsserReductionDb()},
+                {"estimatedLatencyMs", std::round(1000.0 * reportedLatencySamples(settings, audio_.rate(), audio_.noiseReady()) / std::max(1, audio_.rate()))},
                 {"playbackUnderrunSamples", audio_.playbackUnderrunSamples()},
                 {"hideAll", hidden_.all}, {"sameForAll", config_.sameForAll},
                 {"settings", settingsToJson(effectiveSettings())}, {"eqTypes", MicSettings::eqTypeNames()},
@@ -457,6 +558,17 @@ class Daemon {
 
   void clientClosed(int client) {
     std::lock_guard<std::mutex> guard(mutex_);
+    if (client == holdClient_) {
+      holdClient_ = -1;
+      audio_.setMuted(muted());
+      dirty_ = true;
+    }
+    if (client == midiClient_) {
+      midiClient_ = -1;
+      midiNotes_.clear();
+      pushSettings();
+      dirty_ = true;
+    }
     if (!meterClients_.erase(client)) return;
     monitor_ = !meterClients_.empty();
     audio_.setMonitor(monitor_);
@@ -482,14 +594,50 @@ class Daemon {
       dirty_ = true;
       return ok;
     }
-    if (command == "micreset") {
-      effectiveSettings(true) = MicSettings();
-      pushSettings();
-      saveConfig(config_);
+    if (command == "micclipreset") { audio_.clearClip(); dirty_ = true; return ok; }
+    if (command == "holdMute") {
+      if (!value.contains("muted") || !value["muted"].is_boolean()) return failure("missing mute state");
+      if (holdClient_ >= 0 && holdClient_ != client) return failure("mute already held");
+      holdClient_ = client;
+      holdMuted_ = value["muted"];
+      audio_.setMuted(muted());
       dirty_ = true;
       return ok;
     }
-    if (command == "presetSave") {
+    if (command == "midiNotes") {
+      if (!value.contains("notes") || !value["notes"].is_array() || value["notes"].size() > 12)
+        return failure("invalid note list");
+      if (midiClient_ >= 0 && midiClient_ != client) return failure("MIDI already in use");
+      MicSettings update;
+      settingsFromJson(json{{"autoTuneNotes", value["notes"]}}, update);
+      if (update.autoTuneNotes.size() != value["notes"].size()) return failure("invalid MIDI note");
+      midiNotes_ = update.autoTuneNotes;
+      midiClient_ = midiNotes_.empty() ? -1 : client;
+      pushSettings();
+      dirty_ = true;
+      return ok;
+    }
+    Config before = config_;
+    const bool wasRestarting = restart_;
+    auto commit = [&]() -> std::string {
+      dirty_ = true;
+      if (!saveConfig(config_)) {
+        // A failed save must never cause a requested privacy mute to fail.
+        bool keepMute = config_.muted;
+        config_ = std::move(before);
+        config_.muted |= keepMute;
+        restart_ = wasRestarting;
+        audio_.setMuted(muted());
+        return failure("Cannot save microphone configuration; check disk space and permissions");
+      }
+      pushSettings();
+      return ok;
+    };
+    if (command == "micreset") {
+      effectiveSettings(true) = MicSettings();
+      return commit();
+    }
+    if (command == "presetSave" || command == "presetImport") {
       if (!value.contains("key") || !value["key"].is_string() || !validPresetKey(value["key"].get<std::string>()))
         return failure("invalid preset key");
       if (!value.contains("name") || !value["name"].is_string() || !validPresetName(value["name"].get<std::string>()))
@@ -499,11 +647,14 @@ class Daemon {
       // Commands on a client's socket are ordered. Snapshotting here means a
       // knob move immediately followed by Save includes that move even before
       // the panel receives the daemon's next state broadcast.
-      preset.settings = effectiveSettings();
+      if (command == "presetImport") {
+        if (!value.contains("settings") || !value["settings"].is_object() || value["settings"].empty())
+          return failure("invalid imported settings");
+        if (config_.userPresets.count(value["key"].get<std::string>())) return failure("preset already exists");
+        settingsFromJson(value["settings"], preset.settings);
+      } else preset.settings = effectiveSettings();
       config_.userPresets[value["key"].get<std::string>()] = std::move(preset);
-      saveConfig(config_);
-      dirty_ = true;
-      return ok;
+      return commit();
     }
     if (command == "presetRename") {
       if (!value.contains("key") || !value["key"].is_string() || !validPresetKey(value["key"].get<std::string>()))
@@ -513,20 +664,17 @@ class Daemon {
       auto found = config_.userPresets.find(value["key"].get<std::string>());
       if (found == config_.userPresets.end()) return failure("preset not found");
       found->second.name = value["name"].get<std::string>();
-      saveConfig(config_);
-      dirty_ = true;
-      return ok;
+      return commit();
     }
     if (command == "presetDelete") {
       if (!value.contains("key") || !value["key"].is_string() || !validPresetKey(value["key"].get<std::string>()))
         return failure("invalid preset key");
       if (!config_.userPresets.erase(value["key"].get<std::string>())) return failure("preset not found");
-      saveConfig(config_);
-      dirty_ = true;
-      return ok;
+      return commit();
     }
     if (command != "set" || !value.contains("mic") || !value["mic"].is_object()) return failure("unknown command");
     const json& mic = value["mic"];
+    readMixRouting(mic, config_);
     if (mic.contains("sameForAll") && mic["sameForAll"].is_boolean()) {
       bool same = mic["sameForAll"];
       if (!same && config_.sameForAll && !selectedSource().empty()) config_.settingsBySource[selectedSource()] = config_.settings;
@@ -539,15 +687,18 @@ class Daemon {
       if (printable && label != config_.label) { config_.label = label; restart_ = true; }
     }
     if (mic.contains("source") && mic["source"].is_string()) config_.source = mic["source"];
-    if (mic.contains("muted") && mic["muted"].is_boolean()) config_.muted = mic["muted"];
+    if (mic.contains("muted") && mic["muted"].is_boolean()) {
+      holdClient_ = -1;  // an explicit user command supersedes a temporary hold
+      config_.muted = mic["muted"];
+    }
     if (mic.contains("listen") && mic["listen"].is_boolean()) config_.listen = mic["listen"];
     if (mic.contains("settings") && mic["settings"].is_object()) settingsFromJson(mic["settings"], effectiveSettings(true));
-    pushSettings();
-    saveConfig(config_);
-    dirty_ = true;
-    return ok;
+    return commit();
   }
 
+  int holdClient_ = -1, midiClient_ = -1;
+  bool holdMuted_ = false;
+  std::vector<std::string> midiNotes_;
   Config config_;
   AudioEngine audio_;
   ControlServer server_;
@@ -555,6 +706,7 @@ class Daemon {
   std::set<int> meterClients_;
   bool monitor_ = false;
   bool restart_ = false;
+  bool guitarixAvailable_ = false;
   std::string status_ = "starting";
   HiddenMics hidden_;
   std::string lastSource_;
@@ -590,11 +742,34 @@ int client(const std::string& socketPath, const json& request) {
 
 int main(int argc, char** argv) {
   std::string command = argc > 1 ? argv[1] : "run";
+  if (command == "render") {
+    std::string line;
+    if (!std::getline(std::cin, line)) return 2;
+    json settings;
+    try { settings = json::parse(line); } catch (...) { return 2; }
+    MicSettings s;
+    settingsFromJson(settings, s);
+    MicProcessor processor;
+    constexpr int rate = 48000;
+    processor.setRate(rate);
+    processor.setSettings(s);
+    std::vector<float> buffer(1024);
+    while (std::cin) {
+      std::cin.read(reinterpret_cast<char*>(buffer.data()), buffer.size() * sizeof(float));
+      std::streamsize bytes = std::cin.gcount();
+      bytes -= bytes % static_cast<std::streamsize>(sizeof(float));
+      int count = static_cast<int>(bytes / sizeof(float));
+      if (!count) break;
+      processor.process(buffer.data(), count);
+      std::cout.write(reinterpret_cast<const char*>(buffer.data()), bytes);
+    }
+    return std::cout ? 0 : 1;
+  }
   std::string runtime = xdgDir("XDG_RUNTIME_DIR", "/tmp") + "/mic-effects/ctl.sock";
   if (command == "status") return client(runtime, {{"cmd", "get"}});
   if (command == "quit") return client(runtime, {{"cmd", "quit"}});
   if (command != "run") {
-    fprintf(stderr, "usage: mic-effects-server [run|status|quit]\n");
+    fprintf(stderr, "usage: mic-effects-server [run|status|quit|render]\n");
     return 2;
   }
   signal(SIGINT, onSignal);

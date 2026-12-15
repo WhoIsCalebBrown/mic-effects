@@ -5,9 +5,26 @@ import Quickshell.Io
 // Starts or adopts the local PipeWire/DSP daemon and mirrors its state.
 Item {
   id: root
+  // Socket-only bridge for third-party bars without a service facade.
+  property bool passive: false
   property var shell: null
   property var manifest: null
 
+  property var catalog: null
+  // Read the on-disk catalog on each panel open, independently of the shell's
+  // cached JS module. Fall back to the bundled JS during upgrades.
+  Process {
+    id: catalogReader
+    command: ["cat", root.repoDir + "/plugin/catalog.json"]
+    stdout: SplitParser {
+      onRead: function(line) {
+        try {
+          var data = JSON.parse(line)
+          if (Array.isArray(data.mic) && Array.isArray(data.eq)) root.catalog = data
+        } catch (error) { console.warn("Invalid microphone catalog") }
+      }
+    }
+  }
   property var state: ({})
   property string commandError: ""
   readonly property bool connected: sockConnected
@@ -25,8 +42,26 @@ Item {
   readonly property bool capturing: !!mic.capturing
   readonly property bool hideAll: !!mic.hideAll
   readonly property bool sameForAll: mic.sameForAll !== false
+  readonly property bool guitarixEnabled: !!mic.guitarixEnabled
+  readonly property bool guitarixAvailable: !!mic.guitarixAvailable
+  readonly property real guitarixGain: mic.guitarixGain === undefined ? 0.5 : mic.guitarixGain
+  readonly property string micChannel: mic.micChannel || "mono"
   readonly property real inLevel: mic.inLevel || 0
   readonly property real outLevel: mic.outLevel || 0
+  readonly property real pitchHz: mic.pitchHz || 0
+  readonly property real correctedPitchHz: mic.correctedPitchHz || 0
+  readonly property real pitchConfidence: mic.pitchConfidence || 0
+  readonly property real momentaryDbfs: mic.momentaryDbfs === undefined ? -120 : mic.momentaryDbfs
+  readonly property real momentaryLufs: mic.momentaryLufs === undefined ? -120 : mic.momentaryLufs
+  readonly property var preSpectrum: mic.preSpectrum || []
+  readonly property var postSpectrum: mic.postSpectrum || []
+  readonly property real compressorReductionDb: mic.compressorReductionDb || 0
+  readonly property real noiseReductionDb: mic.noiseReductionDb || 0
+  readonly property real speechProbability: mic.speechProbability || 0
+  readonly property real deEsserReductionDb: mic.deEsserReductionDb || 0
+  readonly property bool clipping: !!mic.clipping
+  readonly property real estimatedLatencyMs: mic.estimatedLatencyMs || 0
+  readonly property real playbackUnderrunSamples: mic.playbackUnderrunSamples || 0
   readonly property int rate: mic.rate || 48000
   readonly property string status: mic.status || ""
   readonly property var stageOptions: mic.stages || ["hpf","hum","nr","gate","comp","deess","eq","pitch","fx","verb","limit"]
@@ -59,8 +94,11 @@ Item {
   function toggleMuted() { return setMuted(!muted) }
   function setListen(value) { return setMic({ listen: !!value }) }
   function setSameForAll(value) { return setMic({ sameForAll: !!value }) }
+  function setGuitarixEnabled(value) { return setMic({ guitarixEnabled: !!value }) }
+  function setGuitarixGain(value) { return setMic({ guitarixGain: value }) }
+  function setMicChannel(value) { return setMic({ micChannel: value }) }
   function reset() { return send({ cmd: "micreset" }) }
-  function refresh() { return send({ cmd: "get" }) }
+  function refresh() { if (!catalogReader.running) catalogReader.running = true; return send({ cmd: "get" }) }
   function saveUserPreset(key, name) {
     return send({ cmd: "presetSave", key: key, name: name })
   }
@@ -68,6 +106,7 @@ Item {
     return send({ cmd: "presetRename", key: key, name: name })
   }
   function deleteUserPreset(key) { return send({ cmd: "presetDelete", key: key }) }
+  function clearClip() { return send({ cmd: "micclipreset" }) }
 
   function moveStage(stageId, delta) {
     var current = chain.slice()
@@ -114,7 +153,7 @@ Item {
     onExited: function(code) {
       root.installed = code === 0
       if (root.installed) restartTimer.restart()
-      else install.running = true
+      else if (!install.running) install.running = true
     }
   }
   Process {
@@ -125,13 +164,14 @@ Item {
         root.installed = true
         root.setupError = ""
         if (daemon.running) daemon.signal(15)
+        else if (root.sockConnected) root.send({cmd: "quit"})
         else restartTimer.restart()
       } else root.setupError = "Microphone Effects build failed. See " + root.installLog
     }
   }
   Process {
     id: updateCheck
-    command: ["sh", "-c", 'a=$(git -C "$1" rev-parse HEAD 2>/dev/null) || exit 0; b=$(cat "$2/installed-commit" 2>/dev/null); [ -x "$2/mic-effects-server" ] && [ -n "$a" ] && [ "$a" != "$b" ] && exit 3; exit 0', "mic-effects-update", root.repoDir, root.libDir]
+    command: [root.repoDir + "/install.sh", "--check"]
     onExited: function(code) { if (code === 3 && !install.running) install.running = true }
   }
 
@@ -159,7 +199,7 @@ Item {
     interval: 500
     repeat: false
     onTriggered: {
-      if (!root.installed || install.running || root.sockConnected || daemon.running) return
+      if (root.passive || !root.installed || install.running || root.sockConnected || daemon.running) return
       daemon.command = [root.daemonBinary, "run"]
       daemon.running = true
     }
@@ -207,9 +247,8 @@ Item {
   Timer { interval: 3000; repeat: true; running: !root.sockConnected; onTriggered: root.connectSocket() }
 
   Component.onCompleted: {
-    probe.running = true
     connectSocket()
-    updateCheck.running = true
+    if (!passive) { probe.running = true; updateCheck.running = true }
   }
   Component.onDestruction: if (daemon.running) daemon.signal(15)
 }
