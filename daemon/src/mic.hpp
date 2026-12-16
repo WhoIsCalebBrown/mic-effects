@@ -4,11 +4,13 @@
 #include "enhance.hpp"
 #include "safety.hpp"
 #include "metrics.hpp"
+#include "mic_fx_dsp.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <string>
 #include <vector>
+#include "fx_dsp.hpp"
 
 // Microphone effects DSP. Everything here is
 // plain DSP on a mono float stream; the PipeWire plumbing (which mic is read,
@@ -100,6 +102,9 @@ struct MicSettings {
   std::vector<std::string> chain;
   std::string voice = "none";          // legacy exclusive FX selector (migrated on load)
   bool tape = false, ringMod = false, megaphone = false, vocoder = false;
+  float fxMicropitch=0, fxChorus=0, fxFlanger=0, fxPhaser=0, fxRotary=0;
+  float fxBitcrush=0, fxTube=0, fxTape=0, fxTransistor=0;
+  float fxSoftClip=0, fxHardClip=0, fxWavefold=0, fxTalkbox=0;
   float tapeMix = 0.45f, ringModMix = 1, megaphoneMix = 1, vocoderMix = 1;
   bool enhance = false;
   float enhanceAmount = 0.5f;
@@ -142,6 +147,10 @@ struct MicSettings {
   float spacePreDelay = 0;             // 0 .. 120 ms before the reflections
   float spaceMod = 0;                  // legacy combined modulation control
   float spaceDiffusion = 0.5f;         // sparse early reflections .. dense tail
+  float tempoBpm = 120.f;
+  std::string delaySync = "off"; // off, quarter, eighth, dottedEighth, triplet
+  float spaceShimmerAmount = 0.f, spaceReverseAmount = 0.f;
+  float spaceGranularAmount = 0.f, spaceFilteredEchoAmount = 0.f, spaceDuckAmount = 0.f;
   float spaceLowCut = 0;               // remove low end from the wet path
   float spaceModRate = 0.5f;           // slow .. fast movement
   float spaceModDepth = 0;             // still .. strongly moving tail
@@ -160,8 +169,12 @@ struct MicSettings {
   float tuneThroatLength = 0.f;        // formant/throat shift, semitones
   bool harmony = false;               // add a scale-aware upper harmony voice
   float harmonyMix = 0.2f;
-  float harmonyInterval1 = 0.f, harmonyInterval2 = 7.f; // semitones above the lead
-  float harmonyMix2 = 0.f;
+  float harmonyInterval1 = 0.f, harmonyInterval2 = 7.f; // semitones from the lead
+  float harmonyInterval3 = 0.f, harmonyInterval4 = 0.f;
+  float harmonyMix2 = 0.f, harmonyMix3 = 0.f, harmonyMix4 = 0.f;
+  float harmonyDelay1 = 0.f, harmonyDelay2 = 0.f, harmonyDelay3 = 0.f, harmonyDelay4 = 0.f;
+  std::string harmonyMode = "scale";
+  std::string harmonyPreset = "custom";
   std::string autoTuneKey = "c";       // root the scale is built on, one of keyNames()
   std::string autoTuneScale = "chromatic";  // which notes are allowed, one of scaleNames()
   // Optional absolute pitch classes. A non-empty set overrides key + scale,
@@ -183,6 +196,7 @@ struct MicSettings {
            eq == o.eq && chain == o.chain && voice == o.voice && space == o.space &&
            tape == o.tape && ringMod == o.ringMod && megaphone == o.megaphone && vocoder == o.vocoder &&
            tapeMix == o.tapeMix && ringModMix == o.ringModMix && megaphoneMix == o.megaphoneMix && vocoderMix == o.vocoderMix &&
+           fxMicropitch==o.fxMicropitch && fxChorus==o.fxChorus && fxFlanger==o.fxFlanger && fxPhaser==o.fxPhaser && fxRotary==o.fxRotary && fxBitcrush==o.fxBitcrush && fxTube==o.fxTube && fxTape==o.fxTape && fxTransistor==o.fxTransistor && fxSoftClip==o.fxSoftClip && fxHardClip==o.fxHardClip && fxWavefold==o.fxWavefold && fxTalkbox==o.fxTalkbox &&
            enhance == o.enhance && enhanceAmount == o.enhanceAmount &&
            enhanceDynamicEq == o.enhanceDynamicEq && enhanceDePlosive == o.enhanceDePlosive && enhanceDeClick == o.enhanceDeClick && enhanceExciter == o.enhanceExciter && enhanceRoomTail == o.enhanceRoomTail &&
            enhanceDynamicEqAmount == o.enhanceDynamicEqAmount && enhanceDePlosiveAmount == o.enhanceDePlosiveAmount && enhanceDeClickAmount == o.enhanceDeClickAmount && enhanceExciterAmount == o.enhanceExciterAmount && enhanceRoomTailAmount == o.enhanceRoomTailAmount && enhanceConfig == o.enhanceConfig &&
@@ -195,10 +209,13 @@ struct MicSettings {
            spacePreDelay == o.spacePreDelay && spaceMod == o.spaceMod &&
            spaceDiffusion == o.spaceDiffusion && spaceLowCut == o.spaceLowCut &&
            spaceModRate == o.spaceModRate && spaceModDepth == o.spaceModDepth &&
+           tempoBpm == o.tempoBpm && delaySync == o.delaySync && spaceShimmerAmount == o.spaceShimmerAmount &&
+           spaceReverseAmount == o.spaceReverseAmount && spaceGranularAmount == o.spaceGranularAmount &&
+           spaceFilteredEchoAmount == o.spaceFilteredEchoAmount && spaceDuckAmount == o.spaceDuckAmount &&
            autoTune == o.autoTune && autoTuneSpeed == o.autoTuneSpeed && autoTuneAmount == o.autoTuneAmount &&
            autoTuneHumanize == o.autoTuneHumanize && autoTuneVibrato == o.autoTuneVibrato && harmony == o.harmony && harmonyMix == o.harmonyMix &&
            tuneMode == o.tuneMode && tuneAttackMs == o.tuneAttackMs && tuneReleaseMs == o.tuneReleaseMs && tuneVibrato == o.tuneVibrato && tuneThroatLength == o.tuneThroatLength &&
-           harmonyInterval1 == o.harmonyInterval1 && harmonyInterval2 == o.harmonyInterval2 && harmonyMix2 == o.harmonyMix2 &&
+           harmonyInterval1 == o.harmonyInterval1 && harmonyInterval2 == o.harmonyInterval2 && harmonyInterval3 == o.harmonyInterval3 && harmonyInterval4 == o.harmonyInterval4 && harmonyMix2 == o.harmonyMix2 && harmonyMix3 == o.harmonyMix3 && harmonyMix4 == o.harmonyMix4 && harmonyDelay1 == o.harmonyDelay1 && harmonyDelay2 == o.harmonyDelay2 && harmonyDelay3 == o.harmonyDelay3 && harmonyDelay4 == o.harmonyDelay4 && harmonyMode == o.harmonyMode && harmonyPreset == o.harmonyPreset &&
            autoTuneKey == o.autoTuneKey && autoTuneScale == o.autoTuneScale && autoTuneNotes == o.autoTuneNotes;
   }
   bool operator!=(const MicSettings& o) const { return !(*this == o); }
@@ -477,7 +494,7 @@ public:
   void init(int rate);
   void reset();
   void configure(bool slapOn, float slapTime, bool longOn, float longTime,
-                 float feedback, float tone);
+                 float feedback, float tone, float syncMs = 0);
   void process(const float* in, float* out, int n, float slapMix, float longMix);
 private:
   struct Line { std::vector<float> buf; size_t len = 16, idx = 0; float fb = 0, state = 0; };
@@ -530,6 +547,8 @@ private:
   float snapHz(float f) const;   // nearest frequency the current scale allows
 
   MicSettings s_;
+  float harmonyGain_[4]{};
+  FxDsp fxDsp_;
   InterSampleGuard truePeakGuard_;
   LookaheadLimiter lookaheadLimiter_;
   LoudnessTarget loudnessTarget_;
@@ -555,8 +574,13 @@ private:
   PitchCorrector corrector_;
   PitchCorrector harmonyCorrector_;
   PitchCorrector harmonyCorrector2_;
+  PitchCorrector harmonyCorrector3_;
+  PitchCorrector harmonyCorrector4_;
+  std::array<std::vector<float>, 4> harmonyDelayBuffers_;
+  std::array<size_t, 4> harmonyDelayWrite_{};
   Doubler doubler_;
   Space space_;
+  micfx::SpaceDsp spaceDsp_;
   VocalDelay delay_;
   EnhanceProcessor enhance_;
   Vocoder vocoder_;

@@ -93,9 +93,9 @@ Panel {
     if (id === "comp") return !!s.autoLevel
     if (id === "deess") return !!s.deEsser
     if (id === "eq") return !!(s.eq && s.eq.some(b => b.on !== false))
-    if (id === "pitch") return !!(s.autoTune || s.pitch || s.formant || s.doubler || s.harmony)
-    if (id === "fx") return !!(s.tape || s.ringMod || s.megaphone || s.vocoder)
-    if (id === "verb") return !!((s.space && s.space !== "none") || s.slapDelay || s.longDelay)
+    if (id === "pitch") return !!(s.autoTune || s.pitch || s.formant || s.tuneThroatLength || s.doubler || s.harmony)
+    if (id === "fx") return !!(s.tape || s.ringMod || s.megaphone || s.vocoder || Object.keys(s).some(k=>k.startsWith('fx') && s[k]>0))
+    if (id === "verb") return !!((s.space && s.space !== "none") || s.slapDelay || s.longDelay || s.spaceShimmerAmount || s.spaceReverseAmount || s.spaceGranularAmount || s.spaceFilteredEchoAmount)
     if (id === "enhance") return !!(s.enhance || s.enhanceDynamicEq || s.enhanceDePlosive ||
         s.enhanceDeClick || s.enhanceExciter || s.enhanceRoomTail ||
         (s.enhanceBands && s.enhanceBands.eqOn && s.enhanceBands.eqOn.indexOf(true) >= 0))
@@ -581,6 +581,15 @@ Panel {
   // Channel presets are complete snapshots of the effects rack.  Starting
   // from this quiet baseline is deliberate: a Meeting preset must not inherit
   // Tape, a doubler, delays, or an old tuning key from a previous Trap setup.
+  property double lastTempoTap: 0
+  function tapTempo() {
+    var now = Date.now()
+    if (lastTempoTap > 0) {
+      var bpm = 60000 / (now - lastTempoTap)
+      if (bpm >= 40 && bpm <= 240) root.set("tempoBpm", bpm)
+    }
+    lastTempoTap = now
+  }
   function micPresetBase() {
     return {
       studioMode: false, voiceIsolation: false, voiceIsolationIntensity: 0.6,
@@ -595,6 +604,7 @@ Panel {
       speechStrength: 0.5, keyStrength: 0.5, floorStrength: 0.5,
       speechAssist: false, keySuppression: false, floorAdapt: false,
       enabled: true, eq: [], chain: [], voice: "none", tape: false, tapeMix: 0.45, ringMod: false, ringModMix: 1.0, megaphone: false, megaphoneMix: 1.0, vocoder: false, vocoderMix: 0.8,
+      fxMicropitch: 0, fxChorus: 0, fxFlanger: 0, fxPhaser: 0, fxRotary: 0, fxBitcrush: 0, fxTube: 0, fxTape: 0, fxTransistor: 0, fxSoftClip: 0, fxHardClip: 0, fxWavefold: 0, fxTalkbox: 0,
       enhance: false, enhanceAmount: 0.5,
       enhanceDynamicEq: false, enhanceDynamicEqAmount: 0.5,
       enhanceDePlosive: false, enhanceDePlosiveAmount: 0.5,
@@ -608,7 +618,10 @@ Panel {
       tuneMode: 0, tuneAttackMs: 0, tuneReleaseMs: 0, tuneVibrato: 0, tuneThroatLength: 0,
       autoTuneScale: "chromatic", // Keep song key and latched notes across presets.
       pitch: 0, formant: 0, doubler: false, doublerMix: 0.35, harmony: false, harmonyMix: 0.2,
-      harmonyInterval1: 0, harmonyInterval2: 7, harmonyMix2: 0, compMix: 1.0, pitchMix: 1.0,
+      harmonyInterval1: 0, harmonyInterval2: 7, harmonyMix2: 0,
+      harmonyInterval3: 0, harmonyInterval4: 0, harmonyMix3: 0, harmonyMix4: 0,
+      harmonyMode: 'scale', harmonyPreset: 'custom', harmonyDelay1: 0, harmonyDelay2: 0, harmonyDelay3: 0, harmonyDelay4: 0, compMix: 1.0, pitchMix: 1.0,
+      tempoBpm: 120, delaySync: "off", spaceShimmerAmount: 0, spaceReverseAmount: 0, spaceGranularAmount: 0, spaceFilteredEchoAmount: 0, spaceDuckAmount: 0,
       space: "none", spaceSize: 0.5, spaceDecay: 0.5, spaceTone: 0.5, spacePreDelay: 0, spaceDiffusion: 0.5, spaceLowCut: 0, spaceModRate: 0.5, spaceModDepth: 0, spaceMix: 1.0,
       slapDelay: false, slapDelayMix: 0.18, slapDelayTime: 0.4,
       longDelay: false, longDelayMix: 0.28, longDelayTime: 0.4, longDelayFeedback: 0.32, longDelayTone: 0.45
@@ -1206,6 +1219,7 @@ Panel {
     id: fxUnit
     Column {
       spacing: Style.space(8)
+      CreativeFx { width: parent.width; settings: root.m; changeSetting: function(k, v) { root.set(k, v) } }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Style.space(4)
@@ -1346,6 +1360,29 @@ Panel {
         Eng { anchors.horizontalCenter: parent.horizontalCenter; text: "Pick a space, then make it yours"; tracking: 0.06 }
       }
       Rectangle { width: parent.width; height: 1; color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10) }
+      Flow {
+        width: parent.width; spacing: Style.space(5)
+        Push { text: "Tap"; onClicked: root.tapTempo() }
+        Knob { label: "BPM"; value: Math.max(0, Math.min(1, (root.num("tempoBpm", 120) - 40) / 200)); readout: Math.round(40 + live * 200); inputMin: 40; inputMax: 240; inputDecimals: 1; inputUnit: " BPM"; onReleased: function(v) { root.set("tempoBpm", 40 + v * 200) } }
+        Repeater { model: ["Shimmer", "Reverse", "Grain", "Echo", "Duck"]
+          delegate: Knob {
+            required property int index
+            required property string modelData
+            property var keys: ["spaceShimmerAmount", "spaceReverseAmount", "spaceGranularAmount", "spaceFilteredEchoAmount", "spaceDuckAmount"]
+            label: modelData; value: root.num(keys[index], 0); readout: Math.round(live * 100) + "%"
+            onReleased: function(v) { root.set(keys[index], v) }
+          }
+        }
+      }
+      Flow {
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: parent.width
+        spacing: Style.space(4)
+        Repeater {
+          model: [{id:"off", label:"Free"}, {id:"quarter", label:"1/4"}, {id:"eighth", label:"1/8"}, {id:"dottedEighth", label:" dotted"}, {id:"triplet", label:"Triplet"}]
+          delegate: Push { required property var modelData; text: modelData.label; on: (root.m.delaySync || "off") === modelData.id; onClicked: root.set("delaySync", modelData.id) }
+        }
+      }
       Eng { text: "PARALLEL DELAY SENDS"; tracking: 0.06 }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -1411,17 +1448,59 @@ Panel {
       Push { text: "Doubler Send"; on: !!root.m.doubler; enabled: !!root.svc
              onClicked: root.set("doubler", !root.m.doubler) }
       Eng { text: "Doubler is a parallel corrected/delayed vocal aux"; tracking: 0.06 }
-      Push { text: "Harmony Voices"; hint: "Layer two scale-aware voices above your lead."; on: !!root.m.harmony; enabled: !!root.svc
+      Push { text: "Harmony Voices"; hint: "Layer up to four voices above or below your lead."; on: !!root.m.harmony; enabled: !!root.svc
              onClicked: root.set("harmony", !root.m.harmony) }
-      Row {
-        anchors.horizontalCenter: parent.horizontalCenter
-        spacing: Style.space(4)
-        Knob { label: "Voice 1"; defaultValue: 0; value: root.num("harmonyInterval1", 0) / 12
-               readout: live === 0 ? "Auto" : "+" + Math.round(live * 12) + " st"; onReleased: function(v) { root.set("harmonyInterval1", Math.round(v * 12)) } }
-        Knob { label: "Mix 1"; defaultValue: 0.2; value: root.num("harmonyMix", 0.2); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("harmonyMix", v) } }
-        Knob { label: "Voice 2"; defaultValue: 7 / 12; value: root.num("harmonyInterval2", 7) / 12
-               readout: "+" + Math.round(live * 12) + " st"; onReleased: function(v) { root.set("harmonyInterval2", Math.round(v * 12)) } }
-        Knob { label: "Mix 2"; defaultValue: 0; value: root.num("harmonyMix2", 0); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("harmonyMix2", v) } }
+      Column {
+        visible: !!root.m.harmony; width: parent.width; spacing: Style.space(5)
+        Flow {
+          width: parent.width; spacing: Style.space(4)
+          Repeater {
+            model: ['fixed','scale','chord']
+            delegate: Push { required property string modelData; text: modelData; on: root.m.harmonyMode === modelData
+              onClicked: root.svc.setSettings({harmonyMode:modelData,harmonyPreset:'custom'}) }
+          }
+        }
+        Flow {
+          width: parent.width; spacing: Style.space(4)
+          Repeater {
+            model: [ ['gospel',[4,7,10,12],[.32,.24,.14,.1]], ['choir',[-12,-5,4,7],[.15,.14,.2,.16]],
+                     ['gang',[0,0,0,0],[.22,.2,.17,.15]], ['whisper',[12,7,5,-12],[.09,.06,.08,.05]] ]
+            delegate: Push {
+              required property var modelData
+              text: modelData[0]; on: root.m.harmonyPreset === modelData[0]
+              onClicked: {
+                let patch = {harmonyPreset:modelData[0], harmonyMode:modelData[0]==='gang' ? 'fixed':'scale'}
+                for(let i=1;i<=4;i++) {
+                  patch['harmonyInterval'+i] = modelData[1][i-1]
+                  patch['harmonyMix'+(i===1?'':i)] = modelData[2][i-1]
+                  patch['harmonyDelay'+i] = i*(modelData[0]==='gang'?12:7)
+                }
+                root.svc.setSettings(patch)
+              }
+            }
+          }
+        }
+        Repeater {
+          model: 4
+          delegate: Row {
+            id: harmonyStrip
+            required property int index
+            property int voice: index+1
+            spacing: Style.space(12)
+            function patch(field, value) { let p = {harmonyPreset:'custom'}; p[field] = value; root.svc.setSettings(p) }
+            Eng { text: 'V'+harmonyStrip.voice; anchors.verticalCenter: parent.verticalCenter }
+            Knob { property string field: 'harmonyInterval'+harmonyStrip.voice
+              label:'Shift'; inputMin:-12; inputMax:12; enabled:root.m.harmonyMode!=='chord'; opacity: enabled?1:.4
+              value:(12+root.num(field,0))/24; readout: !enabled ? 'Chord' : (harmonyStrip.voice===1 && live===.5 && root.m.harmonyMode==='scale' ? 'Auto' : Math.round(live*24-12)+' st')
+              onReleased: function(v) { harmonyStrip.patch(field,Math.round(v*24-12)) } }
+            Knob { property string field: 'harmonyMix'+(harmonyStrip.voice===1?'':harmonyStrip.voice)
+              label:'Mix'; value:root.num(field,0); readout:Math.round(live*100)+'%'
+              onReleased: function(v) { harmonyStrip.patch(field,v) } }
+            Knob { property string field: 'harmonyDelay'+harmonyStrip.voice
+              label:'Delay'; inputMax:500; value:root.num(field,0)/500; readout:Math.round(live*500)+' ms'
+              onReleased: function(v) { harmonyStrip.patch(field,Math.round(v*500)) } }
+          }
+        }
       }
       Rectangle { width: parent.width; height: 1; color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10) }
       Push { text: "Correction"; on: !!root.m.autoTune; enabled: !!root.svc

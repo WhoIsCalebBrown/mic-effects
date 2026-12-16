@@ -250,3 +250,26 @@ series('Bon Iver', .72, [
   ['Winter Choir','Distant octave choir',layer(stack(7,.21),{harmonyInterval2:12,harmonyMix2:.16},wash(.42,.85,.47))],
   ['Glass','Delicate harmonizer',layer(stack(4,.17),{autoTuneHumanize:.48,autoTuneScale:'major'},echo(.14,.31,.28))]
 ])
+
+// Additional sends use the same public knobs available in the rack.
+var sends = {
+  'astro-bounce':{delaySync:'dottedEighth',tempoBpm:144,spaceDuckAmount:.54},
+  'desert-mirage':{spaceReverseAmount:.18,fxPhaser:.32},
+  'industrial-heaven':{fxSoftClip:.21,spaceShimmerAmount:.16},
+  'toronto-winter':{spaceDuckAmount:.6,fxMicropitch:.21},
+  'alien-language':{fxFlanger:.27,tuneMode:6,tuneVibrato:.21},
+  'rage-signal':{fxHardClip:.17,fxBitcrush:.32},
+  'midnight-slur':{spaceFilteredEchoAmount:.21,spaceDuckAmount:.51},
+  'deep-rage':{fxTube:.24,fxTape:.12},
+  'floating':{tuneMode:3,spaceShimmerAmount:.18},
+  'candy-paint':{fxChorus:.29}, 'neon-highway':{delaySync:'quarter',tempoBpm:138},
+  'glitch':{spaceGranularAmount:.26,fxBitcrush:.46}, 'overdrive':{fxTransistor:.21},
+  'hard-lock':{tuneMode:5}, 'robotic-love':{fxTalkbox:.27},
+  'digital-choir':{harmonyMode:'chord',harmonyMix3:.14,harmonyMix4:.09},
+  'after-dark':{fxChorus:.2,spaceDuckAmount:.63}, 'sunflower-glow':{tuneMode:1},
+  'triplet':{delaySync:'triplet',tempoBpm:130}, 'crush':{fxBitcrush:.63},
+  'hyperdrive':{fxWavefold:.13}, 'human-machine':{fxTalkbox:.36},
+  'winter-choir':{harmonyInterval3:-12,harmonyMix3:.15,harmonyDelay3:23,harmonyDelay1:12,harmonyDelay2:31},
+  'glass':{spaceReverseAmount:.14,fxRotary:.19}
+}
+for (var p of mic) if (sends[p.key]) Object.assign(p.set,sends[p.key])
