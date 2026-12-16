@@ -34,4 +34,9 @@ private:
   std::thread thread_;
   std::mutex mu_;
   std::vector<int> clients_;
+  // Protected by mu_. Never interleave an update with a partial JSON line.
+  struct Output { std::string pending, latest; };
+  std::map<int, Output> outputs_;
+  void queueLocked(int fd, const std::string& msg, bool update = false);
+  void flushLocked(int fd);
 };

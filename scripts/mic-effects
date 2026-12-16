@@ -33,7 +33,7 @@ def connect():
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.settimeout(3)
     sock.connect(str(socket_path()))
-    stream = sock.makefile("rwb", buffering=0)
+    stream = sock.makefile("rb")
     greeting = json.loads(stream.readline() or b"{}")
     return sock, stream, greeting
 
@@ -44,7 +44,7 @@ def request(payload):
         if payload.get("cmd") in ("get", "status"):
             result = greeting
         else:
-            stream.write(json.dumps(payload, separators=(",", ":")).encode() + b"\n")
+            sock.sendall(json.dumps(payload, separators=(",", ":")).encode() + b"\n")
             result = json.loads(stream.readline() or b"{}")
             while result.get("type") == "state":
                 result = json.loads(stream.readline() or b"{}")
@@ -145,7 +145,7 @@ def privacy_consumers():
 def hold_mute(muted, seconds=None):
     sock, stream, _ = connect()
     try:
-        stream.write(json.dumps({"cmd": "holdMute", "muted": bool(muted)}, separators=(",", ":")).encode() + b"\n")
+        sock.sendall(json.dumps({"cmd": "holdMute", "muted": bool(muted)}, separators=(",", ":")).encode() + b"\n")
         reply = json.loads(stream.readline() or b"{}")
         while reply.get("type") == "state": reply = json.loads(stream.readline() or b"{}")
         if reply.get("type") != "ok": raise ValueError(reply.get("error", "daemon rejected hold"))

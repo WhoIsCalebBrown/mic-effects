@@ -95,6 +95,13 @@ def exercise(base):
             assert 'untouched' not in {p['key'] for p in call('get')['mic']['userPresets']}
             run('mute'); run('ptt','--seconds','0.05')
             assert json.loads(run('status'))['muted']
+            # Exceed a typical Unix socket send buffer in both directions.
+            large = str(base/"large.json")
+            rows = json.loads((cli.parent/"factory-presets.json").read_text())
+            keys = [p["key"] for p in rows if p["key"] not in {"studio-smooth", "orbit-lead", "moon-mouse", "meeting"}]
+            run("pack-export",large,*keys)
+            run("pack-import",large)
+            assert set(keys) <= {p["key"] for p in json.loads(run("status"))["userPresets"]}
             print('Preset import, rollback and backup PASS')
     finally:
         proc.terminate()

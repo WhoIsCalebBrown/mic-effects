@@ -41,6 +41,7 @@ class Sock:
     def settimeout(self, *args): pass
     def connect(self, *args): pass
     def close(self): pass
+    def sendall(self, data): self.stream.write(data)
     def makefile(self, *args, **kwargs): return self.stream
 
 
