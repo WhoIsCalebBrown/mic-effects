@@ -419,7 +419,7 @@ Panel {
       for (var j = 0; j < userPresets.length; j++)
         if (userPresets[j].key === factory.key) { override = userPresets[j]; break }
       out.push({ key: factory.key, label: override ? override.name : factory.label,
-                 group: factory.group,
+                 group: factory.group, style: factory.style || "",
                  description: (factory.style ? factory.style + " · " : "") + (override ? "Saved settings" : factory.description || micPresetDescription(factory.key)), favourite: presetPrefs.favourites.indexOf(factory.key) >= 0,
                  user: !!override, builtin: true, settings: override ? override.settings : null,
                  factory: factory })
@@ -479,6 +479,9 @@ Panel {
     fileName: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/mic-effects/groups.ini"
     category: "Library"
     property string collections: "[]"
+    property bool lockSong: false
+    property bool levelMatch: false
+    property var recent: []
   }
   property var presetUndo: []
   property var presetRedo: []
@@ -610,37 +613,34 @@ Panel {
       longDelay: false, longDelayMix: 0.28, longDelayTime: 0.4, longDelayFeedback: 0.32, longDelayTone: 0.45
     }
   }
+  function libraryPatch(key) {
+    let chosen = channelPreset(key)
+    if (!chosen) return null
+    let settings = chosen.user ? chosen.settings : livePresetCandidates.find(p => p.key === key).set
+    let patch = Object.assign({},settings)
+    if (libraryPrefs.lockSong) {
+      patch.autoTuneKey = m.autoTuneKey || 'c'
+      patch.autoTuneScale = m.autoTuneScale || 'chromatic'
+      patch.autoTuneNotes = m.autoTuneNotes || []
+    }
+    if (libraryPrefs.levelMatch) {
+      patch.limiter = true
+      patch.loudnessTarget = true
+      patch.loudnessTargetLufs = .5
+    }
+    return patch
+  }
   function applyMicPreset(key) {
     if (!svc) return
-    var chosen = channelPreset(key)
-    if (!chosen) return
+    let patch = libraryPatch(key)
+    if (!patch) return
     rememberPresetState()
-    if (chosen.user) {
-      if (!svc.setSettings(chosen.settings)) return
-      setTuneSelection(chosen.settings.autoTuneNotes ? chosen.settings.autoTuneNotes.slice() : [])
-      tuneKeySelection = chosen.settings.autoTuneKey || "c"
-      tuneScaleSelection = chosen.settings.autoTuneScale || "chromatic"
-      eqSel = 0
-      return
-    }
-    applyFactoryMicPreset(chosen.factory)
-  }
-  function applyFactoryMicPreset(preset) {
-    if (!svc || !preset) return
-    for (var i = 0; i < micPresets.length; i++) {
-      if (micPresets[i].key !== preset.key) continue
-      var patch = micPresetBase()
-      for (var setting in preset.set) if (setting !== "eqPreset") patch[setting] = preset.set[setting]
-      var bands = eqPresetBands(preset.set.eqPreset) || []
-      patch.eq = []
-      for (var j = 0; j < bands.length; j++)
-        patch.eq.push({ on: true, type: bands[j].type, freq: bands[j].freq, gain: bands[j].gain, q: bands[j].q })
-      patch.enabled = true
-      if (patch.autoTuneScale !== undefined) tuneScaleSelection = patch.autoTuneScale
-      if (!svc.setSettings(patch)) return false
-      eqSel = 0
-      return true
-    }
+    if (!svc.setSettings(patch)) return
+    libraryPrefs.recent = [key].concat(libraryPrefs.recent.filter(k => k !== key)).slice(0,12)
+    setTuneSelection(patch.autoTuneNotes || m.autoTuneNotes || [])
+    tuneKeySelection = patch.autoTuneKey || m.autoTuneKey || 'c'
+    tuneScaleSelection = patch.autoTuneScale || 'chromatic'
+    eqSel = 0
   }
   function saveSelectedPreset() {
     if (!svc || !selectedMicPresetKey) return
@@ -664,7 +664,8 @@ Panel {
       var factory = factoryPreset(selectedMicPresetKey)
       if (factory) {
         presetNameDraft = factory.label
-        applyFactoryMicPreset(factory)
+        let candidate = livePresetCandidates.find(p => p.key === factory.key)
+        if (candidate) svc.setSettings(candidate.set)
       }
     } else {
       selectedMicPresetKey = ""
@@ -2206,6 +2207,18 @@ Panel {
               presets: root.channelPresets; activeKey: root.livePresetMatch; saved: libraryPrefs.collections
               onStore: function(data) { libraryPrefs.collections = data; libraryPrefs.sync() }
               onSelected: function(key) { root.applyMicPreset(key); visible = false }
+              lockSong: libraryPrefs.lockSong; levelMatch: libraryPrefs.levelMatch; recent: libraryPrefs.recent
+              onPreference: function(field, value) { libraryPrefs[field] = value }
+              onDuplicateRequested: function(key) {
+                let p = root.channelPreset(key)
+                root.svc.send({cmd:'presetImport', key:'user-' + Date.now(), name:p.label.slice(0,34)+' copy',
+                  settings:Object.assign({},root.m,root.libraryPatch(key))})
+              }
+              onPreviewRequested: function(key) {
+                visible = false
+                lab.expanded = true
+                lab.previewPreset(Object.assign({},root.m,root.libraryPatch(key)))
+              }
               onStar: function(key) { root.toggleFavourite(key) }
               onDismiss: visible = false
             }

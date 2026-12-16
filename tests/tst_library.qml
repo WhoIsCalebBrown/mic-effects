@@ -7,9 +7,19 @@ TestCase {
   function test_banks() {
     for (let voice of ['Travis Scott', 'Drake', 'Yeat']) {
       let sounds = Presets.mic.filter(p => p.style === voice)
-      compare(sounds.length, 3, voice)
+      compare(sounds.length, 6, voice)
       for (let p of sounds) verify(p.set.autoTune && p.set.limiter && !p.set.autoTuneKey && !!p.description)
     }
+    let styles = {}, keys = {}, patches = {}
+    for (let p of Presets.mic) {
+      verify(!keys[p.key], p.key); keys[p.key] = true
+      if (!p.style) continue
+      let patch = JSON.stringify(p.set)
+      verify(!patches[patch], p.key); patches[patch] = true
+      styles[p.style] = (styles[p.style] || 0) + 1
+    }
+    compare(Object.keys(styles).length, 21)
+    for (let artist in styles) verify(styles[artist] >= 3, artist)
     for (let group of ['Studio','Fun']) verify(Presets.mic.filter(p => p.group === group).length >= 2)
     for (let p of Presets.mic) verify(!!p.group, p.key)
   }
@@ -32,8 +42,12 @@ TestCase {
     compare(b.results[0].key, "orbit-lead")
     let search = findChild(b, 'bankSearch')
     search.text = 'drake'
-    compare(b.results.length, 3)
+    compare(b.results.length, 6)
     search.text = ''
+    b.browse('Artist Series')
+    compare(b.results.length, 72)
+    b.browse('Artist Series / Future')
+    compare(b.results.length, 3)
     b.beginEdit(false)
     b.draftName = 'Tour'
     b.toggleMember('orbit-lead')
@@ -43,16 +57,16 @@ TestCase {
     b.beginEdit(true)
     b.draftName = 'studio'
     verify(!b.canSave)
-    b.draftName = 'Tour 2'
+    b.draftName = 'Live / Tour 2'
     b.toggleMember('studio-smooth')
     b.commit()
     compare(b.results.length, 2)
     b.browse('My presets')
     compare(b.results[0].key, 'personal')
-    b.browse('Tour 2')
+    b.browse('Live / Tour 2')
     b.beginEdit(true)
     b.removeGroup(); b.removeGroup()
-    verify(!b.names.includes('Tour 2'))
+    verify(!b.names.includes('Live / Tour 2'))
     verify(panel.channelPreset('orbit-lead') !== null)
     compare(panel.presetUndo.length, 0)
     b.browse('Music')

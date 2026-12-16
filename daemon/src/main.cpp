@@ -659,6 +659,21 @@ class Daemon {
       effectiveSettings(true) = MicSettings();
       return commit();
     }
+    if (command == "presetPack") {
+      if (!value.contains("presets") || !value["presets"].is_array() || value["presets"].empty() ||
+          value["presets"].size() > 100) return failure("expected 1-100 presets");
+      Config next = config_;
+      for (const auto& item : value["presets"]) {
+        if (!item.is_object() || !item.contains("key") || !item["key"].is_string() ||
+            !item.contains("settings") || item["settings"].empty()) return failure("invalid pack entry");
+        const auto key = item["key"].get<std::string>();
+        if (next.userPresets.count(key)) return failure("preset already exists in library or pack");
+        loadUserPreset(key, item, next);
+        if (!next.userPresets.count(key)) return failure("invalid pack entry");
+      }
+      config_.userPresets.swap(next.userPresets);
+      return commit();
+    }
     if (command == "presetSave" || command == "presetImport") {
       if (!value.contains("key") || !value["key"].is_string() || !validPresetKey(value["key"].get<std::string>()))
         return failure("invalid preset key");

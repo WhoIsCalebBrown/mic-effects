@@ -129,3 +129,124 @@ var mic = [
   { key: "low-latency", group: "Utility", label: "Low Latency", set: { enabled: true, studioMode: false, voiceIsolation: false, nrAlgorithm: "off", noiseGate: false, autoLevel: true, autoLevelThreshold: 0.4, autoLevelRatio: 0.25, deEsser: true, highPass: true, humFilter: false, limiter: false, eqPreset: "flat", eq: [], voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0, doubler: false, slapDelay: false, longDelay: false, tape: false, ringMod: false, megaphone: false, chain: ["hpf", "hum", "gate", "comp", "deess", "eq", "fx", "verb", "pitch", "nr", "enhance", "limit"] } },
   { key: "balanced", group: "Utility", label: "Balanced", set: { enabled: true, studioMode: true, voiceIsolation: true, nrAlgorithm: "rnnoise", voiceIsolationIntensity: 0.72, noiseGate: false, autoLevel: true, autoLevelRatio: 0.48, autoLevelThreshold: 0.58, deEsser: false, highPass: true, humFilter: false, limiter: false, eqPreset: "studio", eq: eq[0].bands, voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0, doubler: false, slapDelay: false, longDelay: false, tape: false, ringMod: false, megaphone: false, chain: ["hpf", "nr", "comp", "eq", "hum", "gate", "deess", "pitch", "fx", "verb", "enhance", "limit"] } }
 ]
+
+// Compact recipes keep related voices together. Each patch is independently
+// addressable and runs on the singer's input, with no samples or voice models.
+function series(artist, speed, rows) {
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    var key = row[0].toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    mic.push(tone(key, row[0], artist, row[1], Object.assign({autoTuneSpeed:speed}, row[2])))
+  }
+}
+function wash(mix, decay, tone) { return {space:'hall', spaceMix:mix, spaceDecay:decay, spaceTone:tone} }
+function dub(mix) { return {doubler:true, doublerMix:mix} }
+function echo(mix, time, feedback) { return {longDelay:true, longDelayMix:mix, longDelayTime:time, longDelayFeedback:feedback} }
+function grit(mix) { return {tape:true, tapeMix:mix} }
+function stack(interval, mix) { return {harmony:true, harmonyInterval1:interval, harmonyMix:mix} }
+function layer() { var p = {}; for (var i=0; i<arguments.length; ++i) Object.assign(p, arguments[i]); return p }
+series('Travis Scott', .99, [
+  ['Astro Bounce','Bright rhythmic double', layer(dub(.41),echo(.24,.25,.38),{enhanceExciter:true})],
+  ['Desert Mirage','Slow psychedelic wash',layer(wash(.49,.86,.26),echo(.28,.65,.42),{formant:-1.5})],
+  ['Industrial Heaven','Gritty upper octave',layer(stack(12,.21),grit(.65),wash(.33,.78,.36))]
+])
+series('Drake', .46, [
+  ['Toronto Winter','Dark R&B harmonies',layer(stack(3,.19),wash(.25,.64,.21),{naturalTune:.45})],
+  ['Champagne','Present dry rap', {autoLevelRatio:.62,autoTuneAmount:.42,enhance:true,enhanceAmount:.27}],
+  ['Voicemail','Filtered intimate slap',{eqPreset:'oldradio',slapDelay:true,slapDelayMix:.16,autoTuneAmount:.33}]
+])
+series('Yeat', 1, [
+  ['Alien Language','Raised resonances',layer({formant:5,ringMod:true,ringModMix:.09},dub(.22))],
+  ['Dystopia','Dark industrial space',layer({formant:-3},grit(.77),wash(.29,.71,.14))],
+  ['Rage Signal','Compressed ad-libs',layer({autoLevelRatio:.83,megaphone:true,megaphoneMix:.24},echo(.24,.16,.45))]
+])
+series('Future', .92, [
+  ['Purple Rain','Low hazy melody',layer({formant:-1.6},grit(.3),wash(.24,.69,.27))],
+  ['Toxic','Dry saturated double',layer(dub(.19),grit(.58),{autoTuneSpeed:1})],
+  ['Midnight Slur','Sliding dark echoes',layer(echo(.29,.51,.48),{autoTuneSpeed:.64,longDelayTone:.19,autoTuneHumanize:.29})]
+])
+series('Playboi Carti', .96, [
+  ['Vamp','Grainy wide ad-lib',layer({formant:2.4},grit(.66),dub(.37))],
+  ['Baby Voice','Raised pitch and formants',{pitch:4,formant:6,space:'room',spaceMix:.14}],
+  ['Deep Rage','Dropped aggressive lead',layer({pitch:-4,formant:-5},grit(.72))]
+])
+series('Don Toliver', .71, [
+  ['Candy Paint','Glossy upper third',layer(stack(3,.21),{formant:1.2,enhanceExciter:true})],
+  ['Floating','Gentle suspended fifth',layer(stack(7,.12),wash(.34,.76,.6),{autoTuneHumanize:.35})],
+  ['Neon Highway','Echoing head voice',layer(dub(.24),echo(.23,.42,.34),{formant:1.8})]
+])
+series('Lil Uzi Vert', .95, [
+  ['Eternal','Bright melodic lock',layer(dub(.2),{enhanceExciter:true,formant:.8})],
+  ['Hyperpop','High octave sparkle',layer(stack(12,.24),{formant:2,autoTuneScale:'major'})],
+  ['Pink Galaxy','Shining vocal layers',layer(stack(4,.21),wash(.35,.7,.87),echo(.12,.23,.31))]
+])
+series('Ken Carson', 1, [
+  ['Overdrive','Rough close lead',layer(grit(.86),{autoLevelRatio:.72,formant:-.9})],
+  ['Chaos','Saturated ad-lib stack',layer(stack(7,.23),grit(.74),{slapDelay:true,slapDelayMix:.3})],
+  ['Glitch','Digital sideband echo',layer({ringMod:true,ringModMix:.18},echo(.2,.14,.25))]
+])
+series('Destroy Lonely', .86, [
+  ['Nocturnal','Low wide vocal',layer({formant:-2.3},dub(.34),wash(.17,.48,.18))],
+  ['Runway','Short filtered double',layer(dub(.21),echo(.16,.19,.22),{longDelayTone:.17})],
+  ['Blackout','Dark room growl',layer(grit(.55),{pitch:-2,formant:-3,space:'room',spaceMix:.32})]
+])
+series('T-Pain', 1, [
+  ['Hard Lock','Bare instant snap',{autoTuneScale:'pentatonic',autoTuneAmount:1}],
+  ['Robotic Love','Synthetic major stack',layer(stack(4,.28),{autoTuneScale:'major',harmonyMix2:.15,vocoder:true,vocoderMix:.19})],
+  ['Club Mode','Tight slap and gloss',layer(dub(.28),{slapDelay:true,slapDelayMix:.2,enhanceExciter:true})]
+])
+series('Kanye West', .98, [
+  ['Heartbreak','Exposed emotional lead',layer(wash(.21,.58,.39),{autoTuneVibrato:.09})],
+  ['Digital Choir','Harmonized vocoder',layer(stack(3,.2),{harmonyMix2:.19,vocoder:true,vocoderMix:.52})],
+  ['Industrial','Broken speaker',layer({megaphone:true,megaphoneMix:.43},grit(.82))]
+])
+series('The Weeknd', .56, [
+  ['After Dark','Silky dark trails',layer(echo(.18,.47,.39),wash(.27,.75,.28),{formantPreserve:.76})],
+  ['Neon Lights','Bright retro slap',layer(dub(.26),{enhanceExciter:true,slapDelay:true,slapDelayMix:.27})],
+  ['Velvet Sky','High airy octave',layer(stack(12,.13),wash(.34,.74,.71),{formant:1})]
+])
+series('Post Malone', .43, [
+  ['Sunflower Glow','Soft major harmony',layer(stack(4,.13),{autoTuneScale:'major',autoTuneHumanize:.47})],
+  ['Cigarette Smoke','Warm textured rasp',layer(grit(.49),{formant:-.8,autoTuneVibrato:.6})],
+  ['Golden','Open melodic double',layer(dub(.23),wash(.19,.55,.68),{naturalTune:.68})]
+])
+series('Frank Ocean', .47, [
+  ['Duality','Parallel low register',{pitch:-5,formant:-3,pitchMix:.37}],
+  ['Pink Tape','Soft varispeed colour',layer(grit(.31),{pitch:2,formant:2.5,autoTuneAmount:.55})],
+  ['Blonde Air','Breathy subtle hall',layer(wash(.26,.77,.74),{naturalTune:.72,noiseGate:false,autoTuneAmount:.37})]
+])
+series('Juice WRLD', .81, [
+  ['Lucid','Clear melodic wash',layer(dub(.17),wash(.22,.66,.55))],
+  ['Melancholy','Minor third and trails',layer(stack(3,.19),echo(.19,.38,.41))],
+  ['Freestyle','Close fast lead',{autoTuneSpeed:.92,autoTuneHumanize:.18,slapDelay:true,slapDelayMix:.09}]
+])
+series('Young Thug', .85, [
+  ['Elastic','Expressive upper formant',{formant:2.7,autoTuneVibrato:.41}],
+  ['Slime','Gritty nasal double',layer({formant:1.9},grit(.44),dub(.27))],
+  ['Warped','Pitch-split echo',layer({pitch:-3,formant:3,pitchMix:.61},echo(.17,.31,.25))]
+])
+series('Quavo', .94, [
+  ['Triplet','Short repeated echoes',echo(.2,.17,.37)],
+  ['Adlib King','Upper ad-lib reply',layer(stack(7,.26),echo(.27,.32,.35))],
+  ['Ice','Glossy tight double',layer({enhanceExciter:true,enhanceExciterAmount:.48},dub(.31))]
+])
+series('Lil Wayne', .98, [
+  ['Martian','Tight metallic lead',layer({ringMod:true,ringModMix:.08,formant:1.7},grit(.39))],
+  ['Rebirth','Distorted open space',layer(grit(.83),wash(.25,.51,.52))],
+  ['Alien Radio','Thin tuned speaker',{eqPreset:'oldradio',megaphone:true,megaphoneMix:.25,formant:2.1}]
+])
+series('100 gecs', 1, [
+  ['Hyperdrive','Bright high register',layer({pitch:5,formant:5,autoTuneScale:'major'},grit(.51))],
+  ['Crush','Crushed telephone',layer({megaphone:true,megaphoneMix:.53,ringMod:true,ringModMix:.12},grit(.63))],
+  ['Digital Candy','Sweet fast echo',layer(stack(12,.24),echo(.22,.11,.43),{formant:3})]
+])
+series('Daft Punk', 1, [
+  ['Robot Love','Full synthetic carrier',{vocoder:true,vocoderMix:.94,autoTuneScale:'major'}],
+  ['Chrome','Metallic double',layer({vocoder:true,vocoderMix:.71,ringMod:true,ringModMix:.11},dub(.24))],
+  ['Human Machine','Parallel robot harmony',layer({vocoder:true,vocoderMix:.47},stack(7,.2),wash(.15,.51,.46))]
+])
+series('Bon Iver', .72, [
+  ['Fracture','Split third and fifth',layer(stack(3,.26),{harmonyMix2:.28,formantPreserve:.5})],
+  ['Winter Choir','Distant octave choir',layer(stack(7,.21),{harmonyInterval2:12,harmonyMix2:.16},wash(.42,.85,.47))],
+  ['Glass','Delicate harmonizer',layer(stack(4,.17),{autoTuneHumanize:.48,autoTuneScale:'major'},echo(.14,.31,.28))]
+])

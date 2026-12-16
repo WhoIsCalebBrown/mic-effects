@@ -15,6 +15,13 @@ Column {
   required property string activeKey
   signal store(string data)
   signal selected(string key)
+  signal previewRequested(string key)
+  signal duplicateRequested(string key)
+  signal preference(string field, bool value)
+  property bool lockSong: false
+  property bool levelMatch: false
+  property var recent: []
+  readonly property var choice: results[sounds.currentIndex]
   signal star(string key)
   signal dismiss()
   property string current: 'Studio'
@@ -32,15 +39,42 @@ Column {
     } catch (e) {}
     return []
   }
-  readonly property var names: ['Music','Studio','Fun','Utility','My presets','Favourites','All'].concat(custom.map(g => g.name))
+  readonly property var standard: ['Music','Artist Series','Studio','Fun','Utility','My presets','Favourites','Recent','All']
+  readonly property var artists: {
+    let list = []
+    for (let p of presets) if (p.style && !list.includes(p.style)) list.push(p.style)
+    return list.sort().map(n => 'Artist Series / ' + n)
+  }
+  readonly property var folders: {
+    let out = []
+    for (let g of custom) {
+      let path = g.name.split(' / ')
+      for (let i=1; i<=path.length; ++i) {
+        let prefix = path.slice(0,i).join(' / ')
+        if (!out.includes(prefix)) out.push(prefix)
+      }
+    }
+    return out.sort()
+  }
+  readonly property var names: standard.concat(folders, artists)
   readonly property var group: custom.find(g => g.name === current)
-  readonly property bool canSave: !!draftName.trim() && !names.some(n => n !== original && n.toLowerCase() === draftName.trim().toLowerCase())
+  readonly property string normalized: draftName.split('/').map(n => n.trim()).join(' / ')
+  readonly property bool canSave: normalized.split(' / ').every(n => n.length > 0) &&
+    !standard.some(n => n.toLowerCase() === normalized.split(' / ')[0].toLowerCase()) &&
+    !custom.some(g => g.name !== original && g.name.toLowerCase() === normalized.toLowerCase())
+  function addTo(folder, key) {
+    if (!presets.some(p => p.key === key)) return
+    store(JSON.stringify(custom.map(g => g.name !== folder || g.keys.includes(key) ? g : {name:g.name, keys:g.keys.concat([key])})))
+  }
   readonly property var results: {
     if (search.text.trim()) return State.filter(presets, search.text)
     if (editing || current === 'All') return presets
+    if (current === 'Recent') return recent.map(k => presets.find(p => p.key === k)).filter(p => !!p)
+    if (current === 'Artist Series') return presets.filter(p => !!p.style)
+    if (artists.includes(current)) return presets.filter(p => 'Artist Series / ' + p.style === current)
+    if (folders.includes(current)) return presets.filter(p => custom.some(g => (g.name === current || g.name.startsWith(current + ' / ')) && g.keys.includes(p.key)))
     if (current === 'Favourites') return presets.filter(p => p.favourite)
     if (current === 'My presets') return presets.filter(p => p.user)
-    if (group) return presets.filter(p => group.keys.includes(p.key))
     return presets.filter(p => p.group === current)
   }
   function browse(name) {
@@ -70,7 +104,7 @@ Column {
   }
   function commit() {
     if (!editing || !canSave) return
-    let entry = {name:draftName.trim(), keys:members}
+    let entry = {name:normalized, keys:members}
     let next = original ? custom.map(g => g.name === original ? entry : g) : custom.concat([entry])
     store(JSON.stringify(next))
     cancel()
@@ -104,6 +138,9 @@ Column {
     Field {
       id: search; objectName: 'bankSearch'; width: parent.width - done.width - parent.spacing
       placeholderText: 'Search all presets or artists'
+      Keys.onDownPressed: sounds.incrementCurrentIndex()
+      Keys.onUpPressed: sounds.decrementCurrentIndex()
+      onAccepted: if (bank.choice) bank.editing ? bank.toggleMember(bank.choice.key) : bank.selected(bank.choice.key)
     }
     Key { id: done; height: bank.rowHeight; text: bank.editing ? 'Cancel' : 'Close'; onClicked: bank.editing ? bank.cancel() : bank.dismiss() }
   }
@@ -111,7 +148,7 @@ Column {
     visible: bank.editing; width: parent.width; spacing: bank.spacing
     Field {
       id: nameField; objectName: 'groupName'; width: parent.width - save.width - parent.spacing
-      placeholderText: 'Group name'; maximumLength: 30; text: bank.draftName
+      placeholderText: 'Group or Parent / Child'; maximumLength: 30; text: bank.draftName
       onTextEdited: { bank.draftName = text; bank.confirming = false }
       onAccepted: bank.commit()
     }
@@ -125,6 +162,12 @@ Column {
       ScrollIndicator.vertical: ScrollIndicator {}
       delegate: ItemDelegate {
         required property string modelData
+        DropArea {
+          anchors.fill: parent; keys: ['mic-preset']
+          enabled: bank.custom.some(g => g.name === parent.modelData)
+          onDropped: function(event) { bank.addTo(parent.modelData,event.source.presetKey); event.acceptProposedAction() }
+          Rectangle { anchors.fill: parent; color: 'transparent'; border.color: bank.accent; visible: parent.containsDrag }
+        }
         Accessible.name: modelData
         objectName: 'group-' + modelData
         width: groups.width; height: bank.rowHeight; padding: Style.space(5)
@@ -133,18 +176,18 @@ Column {
         // Let the pointer cross neighbouring groups on its way into the sound list.
         Timer {
           interval: 130
-          running: parent.hovered && !bank.editing && !search.text.trim() && bank.current !== parent.modelData
+          running: !dragLabel.Drag.active && parent.hovered && !bank.editing && !search.text.trim() && bank.current !== parent.modelData
           onTriggered: bank.browse(parent.modelData)
         }
         onClicked: bank.browse(modelData)
         background: Rectangle { color: parent.highlighted || parent.activeFocus ? Qt.rgba(bank.accent.r,bank.accent.g,bank.accent.b,.19) : Qt.rgba(bank.fg.r,bank.fg.g,bank.fg.b,.045) }
-        contentItem: LabelText { text: parent.modelData; color: parent.highlighted ? bank.fg : bank.dim; font.capitalization: Font.AllUppercase }
+        contentItem: LabelText { text: parent.modelData.includes(' / ') ? '  ↳ ' + parent.modelData.split(' / ').pop() : parent.modelData; color: parent.highlighted ? bank.fg : bank.dim; font.capitalization: Font.AllUppercase }
       }
     }
     ListView {
       id: sounds; width: parent.width - (bank.editing ? 0 : groups.width + parent.spacing); height: parent.height
       clip: true; model: bank.results; boundsBehavior: Flickable.StopAtBounds
-      onModelChanged: if (bank.visible) positionViewAtBeginning()
+      onModelChanged: { currentIndex = count ? 0 : -1; if (bank.visible) positionViewAtBeginning() }
       ScrollIndicator.vertical: ScrollIndicator {}
       LabelText {
         anchors.centerIn: parent; width: parent.width - Style.space(10); visible: !sounds.count
@@ -153,14 +196,28 @@ Column {
       }
       delegate: Item {
         id: sound
+        required property int index
         required property var modelData
         width: sounds.width; height: bank.rowHeight + Style.space(10)
         readonly property bool marked: bank.editing ? bank.members.includes(modelData.key) : bank.activeKey === modelData.key
         ItemDelegate {
+          onHoveredChanged: if (hovered) sounds.currentIndex = sound.index
+          DragHandler {
+            target: null; xAxis.enabled: true; yAxis.enabled: false
+            enabled: !bank.editing && bank.custom.length > 0
+            onActiveChanged: {
+              if (active) { dragLabel.presetKey = sound.modelData.key; dragLabel.Drag.active = true }
+              else if (dragLabel.Drag.active) dragLabel.Drag.drop()
+            }
+            onCentroidChanged: if (active) {
+              let pt = parent.mapToItem(bank, centroid.position.x, centroid.position.y)
+              dragLabel.x = pt.x; dragLabel.y = pt.y
+            }
+          }
           objectName: 'sound-' + sound.modelData.key
           width: parent.width - (bank.editing ? 0 : starButton.width); height: parent.height
           hoverEnabled: true; padding: Style.space(4); Accessible.name: sound.modelData.label
-          background: Rectangle { color: parent.hovered || parent.activeFocus || sound.marked ? Qt.rgba(bank.accent.r,bank.accent.g,bank.accent.b,.16) : 'transparent' }
+          background: Rectangle { color: parent.hovered || parent.activeFocus || sound.index === sounds.currentIndex || sound.marked ? Qt.rgba(bank.accent.r,bank.accent.g,bank.accent.b,.16) : 'transparent' }
           contentItem: Column {
             LabelText { width: parent.width; color: sound.marked ? bank.accent : bank.fg; font.pixelSize: Style.font.body; text: (sound.marked ? '✓ ' : '') + sound.modelData.label }
             LabelText { width: parent.width; text: sound.modelData.description }
@@ -175,6 +232,19 @@ Column {
         }
       }
     }
+  }
+  Item {
+    id: dragLabel; property string presetKey: ''; width: 1; height: 1; z: 3
+    visible: Drag.active; Drag.keys: ['mic-preset']; Drag.source: dragLabel
+    LabelText { text: dragLabel.presetKey; color: bank.accent }
+  }
+  Flow {
+    visible: !bank.editing && !!bank.choice
+    width: parent.width; spacing: bank.spacing
+    Key { text: 'Preview'; onClicked: bank.previewRequested(bank.choice.key) }
+    Key { text: 'Duplicate'; onClicked: bank.duplicateRequested(bank.choice.key) }
+    Key { text: 'Key lock'; on: bank.lockSong; hint: 'Keep current key, scale and notes'; onClicked: bank.preference('lockSong',!on) }
+    Key { text: 'Match'; on: bank.levelMatch; hint: 'Use a common speech loudness target'; onClicked: bank.preference('levelMatch',!on) }
   }
   Flow {
     width: parent.width; spacing: bank.spacing
