@@ -8,6 +8,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "Presets.js" as Presets
 import "PresetState.js" as PresetState
+import "NoiseReduction.js" as NoiseReduction
 
 // Bar icon + popup for Microphone Effects, drawn as a rack
 // of console units rather than a settings list.
@@ -72,30 +73,33 @@ Panel {
 
   // ---- the chain ---------------------------------------------------------
   readonly property var chain: svc ? svc.chain : []
-  property string stage: "comp"          // which unit is open
+  property string stage: "nr"             // the everyday voice unit opens first
   readonly property var stageLabels: ({
     hpf: "HPF", hum: "HUM", nr: "NR", gate: "GATE", comp: "COMP",
-    deess: "DE-S", eq: "EQ", pitch: "PITCH", fx: "FX", verb: "VERB", limit: "LIMIT"
+    deess: "DE-S", eq: "EQ", pitch: "PITCH", fx: "FX", verb: "VERB", enhance: "ENH", limit: "LIMIT"
   })
   readonly property var stageTitles: ({
     hpf: "HIGH-PASS FILTER", hum: "HUM NOTCH", nr: "NOISE REDUCTION", gate: "GATE",
     comp: "COMPRESSOR", deess: "DE-ESSER", eq: "EQ", pitch: "PITCH",
-    fx: "VOICE FX", verb: "REVERB & DELAY SENDS", limit: "LIMITER / LEVEL"
+    fx: "VOICE FX", verb: "REVERB & DELAY SENDS", enhance: "ENHANCE", limit: "LIMITER / LEVEL"
   })
   function stageOn(id) {
     var s = m
-    if (!s) return false
+    if (!s || s.enabled === false) return false
     if (id === "hpf") return !!s.highPass
     if (id === "hum") return !!s.humFilter
-    if (id === "nr") return !!s.voiceIsolation
+    if (id === "nr") return !!s.voiceIsolation && s.nrAlgorithm !== "off"
     if (id === "gate") return !!s.noiseGate
     if (id === "comp") return !!s.autoLevel
     if (id === "deess") return !!s.deEsser
-    if (id === "eq") return !!(s.eq && s.eq.length)
+    if (id === "eq") return !!(s.eq && s.eq.some(b => b.on !== false))
     if (id === "pitch") return !!(s.autoTune || s.pitch || s.formant || s.doubler || s.harmony)
     if (id === "fx") return !!(s.tape || s.ringMod || s.megaphone || s.vocoder)
     if (id === "verb") return !!((s.space && s.space !== "none") || s.slapDelay || s.longDelay)
-    if (id === "limit") return !!s.limiter
+    if (id === "enhance") return !!(s.enhance || s.enhanceDynamicEq || s.enhanceDePlosive ||
+        s.enhanceDeClick || s.enhanceExciter || s.enhanceRoomTail ||
+        (s.enhanceBands && s.enhanceBands.eqOn && s.enhanceBands.eqOn.indexOf(true) >= 0))
+    if (id === "limit") return !!(s.limiter || s.loudnessTarget || s.truePeak)
     return false
   }
   readonly property int engagedCount: {
@@ -104,6 +108,31 @@ Panel {
     return n
   }
   property bool routingExpanded: false
+  property bool advancedView: true
+  readonly property bool neuralActive: root.stageOn("nr") && !root.svc.mic.processingFallback && (root.m.nrAlgorithm === "rnnoise" || (root.m.studioMode && root.m.nrAlgorithm !== "classic"))
+  function nrSuppressionPercent(value) { return NoiseReduction.suppressionPercent(value) }
+  readonly property var nrAlgorithms: [
+    "auto", "classic", "rnnoise", "off"
+  ].map(function(value) { return { label: NoiseReduction.algorithmLabel(value), value: value } })
+  function nrAlgorithmIndex() {
+    var value = String(num("nrAlgorithm", "auto"))
+    for (var i = 0; i < nrAlgorithms.length; ++i) if (nrAlgorithms[i].value === value) return i
+    return 0
+  }
+  readonly property var stageHelp: ({
+    hpf: "High pass removes low frequency rumble and handling noise.",
+    hum: "Hum notch attenuates mains hum at 50/60 Hz and its first harmonic.",
+    nr: "Noise reduction suppresses steady background noise.",
+    gate: "Gate reduces the microphone when speech is absent.",
+    comp: "Compressor evens out speech level and dynamics.",
+    deess: "De-esser reduces harsh sibilant energy.",
+    eq: "Equalizer shapes tone with the enabled filter bands.",
+    pitch: "Pitch tools tune, shift, or layer the voice.",
+    fx: "Voice effects add tape, ring modulation, megaphone, or vocoder tone.",
+    verb: "Reverb and delay add spatial reflections and echoes.",
+    enhance: "Clean up clicks, soften room tails and shape individual bands before the next stage.",
+    limit: "Limiter controls peaks and output level."
+  })
 
   // ---- helpers -----------------------------------------------------------
   function db(v) { return (v > 0 ? "+" : "") + v.toFixed(1) }
@@ -344,7 +373,11 @@ Panel {
     MouseArea {
       anchors.fill: parent
       cursorShape: Qt.PointingHandCursor
+      hoverEnabled: true
       onClicked: sm.picked()
+      ToolTip.visible: containsMouse
+      ToolTip.text: root.stageHelp[sm.stageId] || "Microphone processing stage."
+      ToolTip.delay: 450
     }
   }
 
@@ -542,8 +575,9 @@ Panel {
       nrAlgorithm: "auto",
       glueComp: false, glueCompIntensity: 0.4,
       limiter: false, limiterBoost: 1 / 3, limiterCeiling: 11 / 12, limiterRelease: 3 / 14,
-      truePeak: false, feedbackGuard: true,
+      truePeak: false, lookaheadLimiter: false, loudnessTarget: false, loudnessTargetLufs: 0.5, feedbackGuard: true,
       deEsser: false, deEsserIntensity: 0.5, deEsserCenter: 5200, deEsserBandwidth: 4000, deEsserSensitivity: 0.5, highPass: true, humFilter: false,
+      speechStrength: 0.5, keyStrength: 0.5, floorStrength: 0.5,
       speechAssist: false, keySuppression: false, floorAdapt: false,
       enabled: true, eq: [], chain: [], voice: "none", tape: false, tapeMix: 0.45, ringMod: false, ringModMix: 1.0, megaphone: false, megaphoneMix: 1.0, vocoder: false, vocoderMix: 0.8,
       enhance: false, enhanceAmount: 0.5,
@@ -552,11 +586,13 @@ Panel {
       enhanceDeClick: false, enhanceDeClickAmount: 0.5,
       enhanceExciter: false, enhanceExciterAmount: 0.35,
       enhanceRoomTail: false, enhanceRoomTailAmount: 0.4,
+      enhanceBands: ({ comp: [1, 1, 1], eqOn: [false, false], eqCenter: [1800, 4200], eqThreshold: [0.08, 0.06], eqRange: [0.25, 0.25] }),
       // Explicit defaults prevent pitch settings from leaking between presets.
       autoTune: false, autoTuneSpeed: 0.5, autoTuneAmount: 1.0,
-      autoTuneHumanize: 0, autoTuneVibrato: 0, harmony: false, harmonyMix: 0.2,
+      autoTuneHumanize: 0, autoTuneVibrato: 0, naturalTune: 0, formantPreserve: 0,
       autoTuneScale: "chromatic", // Keep song key and latched notes across presets.
-      pitch: 0, formant: 0, doubler: false, doublerMix: 0.35, compMix: 1.0, pitchMix: 1.0,
+      pitch: 0, formant: 0, doubler: false, doublerMix: 0.35, harmony: false, harmonyMix: 0.2,
+      harmonyInterval1: 0, harmonyInterval2: 7, harmonyMix2: 0, compMix: 1.0, pitchMix: 1.0,
       space: "none", spaceSize: 0.5, spaceDecay: 0.5, spaceTone: 0.5, spacePreDelay: 0, spaceDiffusion: 0.5, spaceLowCut: 0, spaceModRate: 0.5, spaceModDepth: 0, spaceMix: 1.0,
       slapDelay: false, slapDelayMix: 0.18, slapDelayTime: 0.4,
       longDelay: false, longDelayMix: 0.28, longDelayTime: 0.4, longDelayFeedback: 0.32, longDelayTone: 0.45
@@ -634,137 +670,7 @@ Panel {
 
   // A knob. Vertical drag turns it — the gesture every plugin uses — and a
   // double-click puts it back to stock, matching the faders.
-  component Knob: Item {
-    id: kb
-    property string label: ""
-    property string readout: ""
-    property real value: 0.5           // 0..1 of its travel
-    property real defaultValue: NaN
-    // The readout is a direct numeric field too.  Most console controls are
-    // percentages; controls with real-world units override these ranges below.
-    property real inputMin: 0
-    property real inputMax: 100
-    property int inputDecimals: 0
-    property string inputUnit: "%"
-    property var valueToInput: null
-    property var inputToValue: null
-    signal moved(real v)
-    signal released(real v)
-    property real live: value
-    width: Style.space(52)
-    implicitHeight: dial.height + kbL.height + kbV.height + Style.space(10)
-    function inputNumber() {
-      var n = valueToInput ? valueToInput(live) : inputMin + live * (inputMax - inputMin)
-      return Number(n).toFixed(inputDecimals)
-    }
-    function openInput() {
-      kbEdit.text = inputNumber()
-      kbEdit.forceActiveFocus()
-      kbEdit.selectAll()
-    }
-    function acceptInput() {
-      var n = Number(kbEdit.text.trim().replace(/[^0-9.+-]/g, ""))
-      if (!isFinite(n)) { kbEdit.focus = false; return }
-      var v = inputToValue ? inputToValue(n) : (n - inputMin) / (inputMax - inputMin)
-      v = Math.max(0, Math.min(1, v))
-      kb.live = v
-      kb.moved(v)
-      kb.released(v)
-      kbEdit.focus = false
-    }
-    Rectangle {
-      id: dial
-      anchors.horizontalCenter: parent.horizontalCenter
-      width: Style.space(34); height: width; radius: width / 2
-      color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
-      border.width: 1
-      border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, kbArea.containsMouse || kbArea.pressed ? 0.34 : 0.18)
-      Rectangle {   // pointer: 135deg of dead zone at the bottom, like a real one
-        width: 2
-        height: parent.height * 0.34
-        radius: 1
-        color: root.fg
-        x: parent.width / 2 - 1
-        y: Style.space(3)
-        transformOrigin: Item.Bottom
-        rotation: -135 + 270 * Math.max(0, Math.min(1, kb.live))
-      }
-      MouseArea {
-        id: kbArea
-        anchors.fill: parent
-        hoverEnabled: true
-        preventStealing: true
-        drag.filterChildren: true
-        cursorShape: Qt.SizeVerCursor
-        property real startY: 0
-        property real startV: 0
-        property real lastRelease: 0
-        onPressed: function(mouse) { startY = mouse.y; startV = kb.live; kb.forceActiveFocus() }
-        onPositionChanged: function(mouse) {
-          if (!pressed) return
-          // 140 px of travel for the full range: fine enough to place a value,
-          // coarse enough to cross it in one gesture.
-          var v = Math.max(0, Math.min(1, startV + (startY - mouse.y) / 140))
-          kb.live = v
-          kb.moved(v)
-        }
-        onReleased: {
-          var now = Date.now()
-          if (!isNaN(kb.defaultValue) && now - lastRelease < 350) {
-            lastRelease = 0
-            kb.live = kb.defaultValue
-            kb.released(kb.defaultValue)
-            return
-          }
-          lastRelease = now
-          kb.released(kb.live)
-        }
-      }
-    }
-    Eng {
-      id: kbL
-      anchors.top: dial.bottom
-      anchors.topMargin: Style.space(4)
-      anchors.horizontalCenter: parent.horizontalCenter
-      text: kb.label
-      tracking: 0.1
-    }
-    Item {
-      id: kbV
-      anchors.top: kbL.bottom
-      anchors.topMargin: Style.space(1)
-      anchors.horizontalCenter: parent.horizontalCenter
-      width: Math.max(kb.width, Style.space(54)); height: Style.font.caption + Style.space(4)
-      SafeText {
-        anchors.centerIn: parent
-        visible: !kbEdit.activeFocus
-        text: kb.readout
-        color: root.fg
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-      MouseArea {
-        anchors.fill: parent
-        visible: !kbEdit.activeFocus
-        cursorShape: Qt.IBeamCursor
-        onClicked: kb.openInput()
-      }
-      TextInput {
-        id: kbEdit
-        anchors.fill: parent
-        visible: activeFocus
-        horizontalAlignment: TextInput.AlignHCenter
-        verticalAlignment: TextInput.AlignVCenter
-        color: root.fg
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        selectByMouse: true
-        validator: RegularExpressionValidator { regularExpression: /[-+]?\d*\.?\d*/ }
-        onEditingFinished: kb.acceptInput()
-      }
-    }
-    onValueChanged: if (!kbArea.pressed) live = value
-  }
+  component Knob: RackKnob { fg: root.fg; fontFamily: root.fontFamily }
 
   // A console fader: a cut channel with a metal cap, for the two values that
   // really are "how much of a range" rather than "what value".
@@ -871,34 +777,7 @@ Panel {
   }
 
   // A push button in the console's idiom.
-  component Push: Rectangle {
-    id: pb
-    property string text: ""
-    property bool on: false
-    property bool hot: false        // mute: the one control that reads as a warning
-    property bool enabled: true
-    signal clicked()
-    implicitWidth: pbT.implicitWidth + Style.space(16)
-    implicitHeight: Style.space(22)
-    opacity: enabled ? 1 : 0.45
-    color: on ? (hot ? Qt.rgba(0.87, 0.58, 0.38, 0.20) : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.20))
-              : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.05)
-    border.width: 1
-    border.color: on ? (hot ? "#de9562" : root.accent) : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.16)
-    Eng {
-      id: pbT
-      anchors.centerIn: parent
-      text: pb.text
-      tracking: 0.1
-      color: pb.on ? (pb.hot ? "#de9562" : root.fg) : root.dim
-    }
-    MouseArea {
-      anchors.fill: parent
-      enabled: pb.enabled
-      cursorShape: Qt.PointingHandCursor
-      onClicked: pb.clicked()
-    }
-  }
+  component Push: RackPush { fg: root.fg; fontFamily: root.fontFamily; accent: root.accent }
 
   // A single octave is enough because the tuner works in pitch classes: C is
   // allowed in every octave. Outlined keys belong to the chosen key/scale;
@@ -1030,13 +909,58 @@ Panel {
     Column {
       spacing: Style.space(8)
       Row {
-        spacing: Style.space(4)
+        spacing: Style.space(6)
         Push { text: "Engage"; on: !!root.m.voiceIsolation; enabled: !!root.svc
                onClicked: root.set("voiceIsolation", !root.m.voiceIsolation) }
-        Push { text: "Studio"; on: !!root.m.studioMode; enabled: !!root.svc
+        Push { text: "Studio"; hint: "Use Studio dynamics and prefer RNNoise in Automatic mode."; on: !!root.m.studioMode; enabled: !!root.svc
                onClicked: root.set("studioMode", !root.m.studioMode) }
-        Push { text: root.num("nrAlgorithm", "auto"); enabled: !!root.svc
-               onClicked: { var a = root.num("nrAlgorithm", "auto"); root.set("nrAlgorithm", a === "auto" ? "classic" : a === "classic" ? "rnnoise" : a === "rnnoise" ? "off" : "auto") } }
+        ComboBox {
+          id: nrAlgorithmPick
+          objectName: "noiseAlgorithm"
+          Accessible.name: "Noise reduction algorithm"
+          width: Style.space(122)
+          height: root.rowH
+          enabled: !!root.svc
+          model: root.nrAlgorithms
+          textRole: "label"
+          currentIndex: root.nrAlgorithmIndex()
+          onActivated: function(index) { root.set("nrAlgorithm", String(root.nrAlgorithms[index].value)) }
+          contentItem: SafeText {
+            leftPadding: Style.space(7); rightPadding: Style.space(20)
+            verticalAlignment: Text.AlignVCenter
+            text: nrAlgorithmPick.displayText; color: root.fg
+            font.family: root.fontFamily; font.pixelSize: Style.font.body
+            elide: Text.ElideRight
+          }
+          indicator: SafeText {
+            x: nrAlgorithmPick.width - width - Style.space(7)
+            anchors.verticalCenter: parent.verticalCenter
+            text: "⌄"; color: root.dim; font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+          }
+          background: Rectangle {
+            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.055)
+            border.width: 1
+            border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, nrAlgorithmPick.activeFocus ? 0.44 : 0.17)
+          }
+          delegate: ItemDelegate {
+            required property var modelData
+            required property int index
+            width: nrAlgorithmPick.width
+            text: modelData.label
+            highlighted: nrAlgorithmPick.highlightedIndex === index
+            contentItem: SafeText { text: modelData.label; color: root.fg; font.family: root.fontFamily; font.pixelSize: Style.font.body; verticalAlignment: Text.AlignVCenter }
+            background: Rectangle { color: parent.highlighted ? Qt.rgba(root.accent.r,root.accent.g,root.accent.b,0.22) : root.menuSurface }
+          }
+          popup: Popup {
+            y: nrAlgorithmPick.height
+            width: nrAlgorithmPick.width
+            implicitHeight: contentItem.implicitHeight
+            padding: 0
+            contentItem: ListView { clip: true; implicitHeight: contentHeight; model: nrAlgorithmPick.popup.visible ? nrAlgorithmPick.delegateModel : null; currentIndex: nrAlgorithmPick.highlightedIndex }
+            background: Rectangle { color: root.menuSurface; border.color: Qt.rgba(root.fg.r,root.fg.g,root.fg.b,0.2) }
+          }
+        }
       }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
@@ -1047,12 +971,55 @@ Panel {
           onReleased: function(v) { root.set("voiceIsolationIntensity", v) }
         }
       }
-      Eng { text: !root.m.voiceIsolation || root.m.nrAlgorithm === "off" ? "NR bypassed" : root.svc.mic.processingFallback ? "Classic fallback" : root.m.nrAlgorithm === "rnnoise" || (root.m.studioMode && root.m.nrAlgorithm !== "classic") ? "RNNoise · 30 ms" : "Classic · 43 ms"; tracking: 0.06 }
+      Eng { visible: root.advancedView && root.stageOn("nr") && !root.neuralActive; text: "Speech requires RNNoise" }
+      Eng { text: !root.stageOn("nr") ? "NR bypassed" : root.svc.mic.processingFallback ? "Classic fallback" : root.m.nrAlgorithm === "rnnoise" || (root.m.studioMode && root.m.nrAlgorithm !== "classic") ? "RNNoise · 30 ms" : "Classic · 43 ms"; tracking: 0.06 }
       Row {
-        spacing: Style.space(4)
-        Push { text: "Speech"; on: !!root.m.speechAssist; enabled: !!root.svc; onClicked: root.set("speechAssist", !root.m.speechAssist) }
-        Push { text: "Keys"; on: !!root.m.keySuppression; enabled: !!root.svc; onClicked: root.set("keySuppression", !root.m.keySuppression) }
-        Push { text: "Floor"; on: !!root.m.floorAdapt; enabled: !!root.svc; onClicked: root.set("floorAdapt", !root.m.floorAdapt) }
+        width: parent.width
+        spacing: Style.space(7)
+        visible: root.neuralActive
+        Eng { id: reductionLabel; text: "RNNoise cut"; anchors.verticalCenter: parent.verticalCenter }
+        Rectangle {
+          width: Math.max(0,parent.width - reductionLabel.width - reductionValue.width - 2*parent.spacing); height: Style.space(8)
+          anchors.verticalCenter: parent.verticalCenter
+          color: Qt.rgba(root.fg.r,root.fg.g,root.fg.b,0.08)
+          Rectangle { width: parent.width * root.nrSuppressionPercent(root.svc ? root.svc.noiseReductionDb : 0) / 100; height: parent.height; color: root.accent }
+        }
+        SafeText { id: reductionValue; text: root.svc ? root.svc.noiseReductionDb.toFixed(1) + " dB" : "—"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+      }
+      Row {
+        visible: root.advancedView
+        width: parent.width
+        spacing: Style.space(6)
+        Repeater {
+          model: [
+            {label:'Speech', key:'speechAssist', strength:'speechStrength', help:'Reduce noise during pauses using RNNoise speech confidence.'},
+            {label:'Keys', key:'keySuppression', strength:'keyStrength', help:'Attenuate brief keyboard-like clicks detected before suppression.'},
+            {label:'Floor', key:'floorAdapt', strength:'floorStrength', help:'Reduce steady background noise in three frequency bands.'}
+          ]
+          delegate: Column {
+            id: assist
+            required property var modelData
+            width: Math.floor((parent.width - parent.spacing * 2) / 3)
+            spacing: Style.space(6)
+            Push {
+              id: toggle
+              objectName: assist.modelData.key
+              width: parent.width
+              text: assist.modelData.label; hint: assist.modelData.help
+              enabled: assist.modelData.key === 'speechAssist' ? root.neuralActive : root.stageOn('nr')
+              on: enabled && !!root.m[assist.modelData.key]
+              onClicked: root.set(assist.modelData.key, !on)
+            }
+            Knob {
+              anchors.horizontalCenter: parent.horizontalCenter
+              enabled: toggle.on; opacity: enabled ? 1 : 0.45
+              label: 'Strength'; defaultValue: 0.5
+              value: root.num(assist.modelData.strength, 0.5)
+              readout: Math.round(live * 100) + '%'
+              onReleased: function(v) { root.set(assist.modelData.strength, v) }
+            }
+          }
+        }
       }
     }
   }
@@ -1141,6 +1108,14 @@ Panel {
     }
   }
   Component {
+    id: enhanceUnit
+    Enhance {
+      objectName: "enhanceEditor"
+      settings: root.m; fg: root.fg; accent: root.accent; fontFamily: root.fontFamily
+      changeSetting: function(k,v) { root.set(k,v) }
+    }
+  }
+  Component {
     id: limiterUnit
     Column {
       spacing: Style.space(8)
@@ -1148,6 +1123,10 @@ Panel {
              onClicked: root.set("limiter", !root.m.limiter) }
       Push { text: "Intersample safety"; on: !!root.m.truePeak; enabled: !!root.svc
              onClicked: root.set("truePeak", !root.m.truePeak) }
+      Push { text: "Lookahead · 5 ms"; hint: "Check estimated peaks between samples before playing the delayed signal."; on: !!root.m.lookaheadLimiter; enabled: !!root.m.limiter
+             onClicked: root.set("lookaheadLimiter", !root.m.lookaheadLimiter) }
+      Push { text: "Automatic loudness target"; hint: "Adjust gain before the limiter using a K-weighted loudness estimate."; on: !!root.m.loudnessTarget; enabled: !!root.svc
+             onClicked: root.set("loudnessTarget", !root.m.loudnessTarget) }
       Push { text: "Monitor feedback guard"; on: root.m.feedbackGuard !== false; enabled: !!root.svc
              onClicked: root.set("feedbackGuard", root.m.feedbackGuard === false) }
       Row {
@@ -1173,6 +1152,13 @@ Panel {
           readout: Math.round(root.limiterReleaseMs(live)) + " ms"
           inputMin: 20; inputMax: 300; inputUnit: "ms"
           onReleased: function(v) { root.set("limiterRelease", v) }
+        }
+        Knob {
+          label: "Target"; defaultValue: 0.5
+          value: root.num("loudnessTargetLufs", 0.5)
+          readout: ("-" + (30 - 18 * live).toFixed(1)) + " LUFS"
+          inputMin: -30; inputMax: -12; inputDecimals: 1; inputUnit: "LUFS"
+          onReleased: function(v) { root.set("loudnessTargetLufs", v) }
         }
       }
       Eng { text: "At chain end, Ceiling limits final level · intersample FIR uses under 0.2 ms of history; estimate is not certified true peak"; tracking: 0.05 }
@@ -1412,6 +1398,18 @@ Panel {
       Push { text: "Doubler Send"; on: !!root.m.doubler; enabled: !!root.svc
              onClicked: root.set("doubler", !root.m.doubler) }
       Eng { text: "Doubler is a parallel corrected/delayed vocal aux"; tracking: 0.06 }
+      Push { text: "Harmony Voices"; hint: "Layer two scale-aware voices above your lead."; on: !!root.m.harmony; enabled: !!root.svc
+             onClicked: root.set("harmony", !root.m.harmony) }
+      Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        spacing: Style.space(4)
+        Knob { label: "Voice 1"; defaultValue: 0; value: root.num("harmonyInterval1", 0) / 12
+               readout: live === 0 ? "Auto" : "+" + Math.round(live * 12) + " st"; onReleased: function(v) { root.set("harmonyInterval1", Math.round(v * 12)) } }
+        Knob { label: "Mix 1"; defaultValue: 0.2; value: root.num("harmonyMix", 0.2); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("harmonyMix", v) } }
+        Knob { label: "Voice 2"; defaultValue: 7 / 12; value: root.num("harmonyInterval2", 7) / 12
+               readout: "+" + Math.round(live * 12) + " st"; onReleased: function(v) { root.set("harmonyInterval2", Math.round(v * 12)) } }
+        Knob { label: "Mix 2"; defaultValue: 0; value: root.num("harmonyMix2", 0); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("harmonyMix2", v) } }
+      }
       Rectangle { width: parent.width; height: 1; color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10) }
       Push { text: "Correction"; on: !!root.m.autoTune; enabled: !!root.svc
              onClicked: root.set("autoTune", !root.m.autoTune) }
@@ -1463,12 +1461,8 @@ Panel {
         visible: !!root.m.autoTune
         Knob { label: "Humanize"; value: root.num("autoTuneHumanize", 0); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("autoTuneHumanize", v) } }
         Knob { label: "Vibrato"; value: root.num("autoTuneVibrato", 0); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("autoTuneVibrato", v) } }
-      }
-      Row {
-        width: parent.width
-        spacing: Style.space(4)
-        Push { text: "Harmony"; on: !!root.m.harmony; enabled: !!root.svc; onClicked: root.set("harmony", !root.m.harmony) }
-        Knob { label: "Mix"; value: root.num("harmonyMix", 0.2); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("harmonyMix", v) } }
+        Knob { label: "Natural"; value: root.num("naturalTune", 0); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("naturalTune", v) } }
+        Knob { label: "Formants"; value: root.num("formantPreserve", 0); readout: Math.round(live * 100) + "%"; onReleased: function(v) { root.set("formantPreserve", v) } }
       }
       Flow {
         width: parent.width
@@ -2099,15 +2093,15 @@ Panel {
               SegMeter { level: root.svc ? Math.sqrt(root.svc.outLevel) : 0; anchors.verticalCenter: parent.verticalCenter }
               Eng { text: root.svc ? root.dbfs(root.svc.outLevel) : "—"; anchors.verticalCenter: parent.verticalCenter }
             }
-            Row {
-              spacing: Style.space(9)
-              Eng { text: "400 ms LUFS"; width: Style.space(72); anchors.verticalCenter: parent.verticalCenter }
-              Eng { text: root.svc ? root.svc.momentaryLufs.toFixed(1) : "—"; anchors.verticalCenter: parent.verticalCenter }
-              Eng { text: root.svc && root.svc.clipping ? "CLIP · reset" : ""; anchors.verticalCenter: parent.verticalCenter
+            Flow {
+              width: parent.width; spacing: Style.space(12)
+              Eng { text: root.svc ? root.svc.momentaryLufs.toFixed(1) + " LUFS · 400 ms" : "— LUFS" }
+              Eng { text: "DSP  " + (root.svc ? root.svc.estimatedLatencyMs + " ms" : "—") }
+              Eng { visible: !!root.svc && !!root.svc.clipping; text: "CLIP · reset"; color: root.accent
                 TapHandler { onTapped: if (root.svc) root.svc.clearClip() }
               }
-              Eng { text: root.svc ? (root.svc.mic.processingFallback ? "Classic fallback" : root.svc.estimatedLatencyMs + " ms") : ""; anchors.verticalCenter: parent.verticalCenter }
-              Eng { text: root.svc && root.svc.playbackUnderrunSamples > 0 ? "XRUN " + root.svc.playbackUnderrunSamples : ""; anchors.verticalCenter: parent.verticalCenter }
+              Eng { visible: !!root.svc && !!root.svc.mic.processingFallback; text: "Classic fallback"; color: root.accent }
+              Eng { visible: !!root.svc && root.svc.playbackUnderrunSamples > 0; text: "XRUN " + (root.svc ? root.svc.playbackUnderrunSamples : 0) }
             }
           }
 
@@ -2149,10 +2143,6 @@ Panel {
           }
 
           // -- channel presets -------------------------------------------
-          RackUnit {
-            pad: Style.space(7)
-            MicLab { band: root.eqBands[root.eqSel] || null; visible: root.opened; width: parent.width; service: root.svc; foreground: root.fg; accent: root.accent }
-          }
           RackUnit {
             id: presetRack
             pad: Style.space(6)
@@ -2283,6 +2273,9 @@ Panel {
                 TextField {
                   width: parent.width
                   placeholderText: "Search presets"
+                  font.family: root.fontFamily; font.pixelSize: Style.font.body
+                  color: root.fg; placeholderTextColor: root.dim
+                  background: Rectangle { color: root.menuSurface; border.color: parent.activeFocus ? root.accent : root.eng }
                   text: root.presetSearch
                   onTextChanged: root.presetSearch = text
                 }
@@ -2374,24 +2367,30 @@ Panel {
 
           // -- the rail --------------------------------------------------
           RackUnit {
+            pad: Style.space(6)
             Row {
-              spacing: Style.space(6)
-              Push { text: "Enhance"; on: !!root.m.enhance; enabled: !!root.svc
-                     onClicked: root.set("enhance", !root.m.enhance) }
-              Enhance { width: parent.parent.width - Style.space(70); settings: root.m; changeSetting: function(k, v) { root.set(k, v) } }
+              width: parent.width
+              spacing: Style.space(4)
+              Push { id: simpleButton; text: "Simple"; on: !lab.expanded && !root.advancedView; onClicked: { lab.expanded = false; root.advancedView = false } }
+              Push { id: advancedButton; text: "Advanced"; on: !lab.expanded && root.advancedView; onClicked: { lab.expanded = false; root.advancedView = true } }
+              Item { width: Math.max(0, parent.width - simpleButton.width - advancedButton.width - labButton.width - parent.spacing * 3); height: 1 }
+              Push { id: labButton; text: lab.expanded ? "Mic Lab  ▾" : "Mic Lab  ▸"; on: lab.expanded; onClicked: lab.expanded = !lab.expanded }
+            }
+            MicLab {
+              id: lab; objectName: "micLab"
+              band: root.eqBands[root.eqSel] || null
+              visible: root.opened && expanded
+              width: parent.width; service: root.svc
+              foreground: root.fg; accent: root.accent; fontFamily: root.fontFamily
             }
           }
           RackUnit {
+            visible: root.advancedView && !lab.expanded
             Item {
               width: parent.width
               height: Style.space(12)
               Eng { text: "Signal chain"; anchors.verticalCenter: parent.verticalCenter }
-              Eng {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.engagedCount + " engaged"
-                color: root.eng
-              }
+              Eng { anchors.right: parent.right; text: root.engagedCount + " engaged"; anchors.verticalCenter: parent.verticalCenter }
             }
             Flow {
               width: parent.width
@@ -2399,6 +2398,7 @@ Panel {
               Repeater {
                 model: root.chain
                 delegate: StageModule {
+                  width: Math.floor((parent.width - 5 * parent.spacing) / 6)
                   required property var modelData
                   stageId: modelData
                   selected: root.stage === modelData
@@ -2411,6 +2411,7 @@ Panel {
 
           // -- the open unit ---------------------------------------------
           RackUnit {
+            visible: !lab.expanded
             last: true
             Item {
               width: parent.width
@@ -2418,7 +2419,7 @@ Panel {
               Eng {
                 id: unitTitle
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.stageTitles[root.stage] || root.stage
+                text: root.advancedView ? (root.stageTitles[root.stage] || root.stage) : root.stageTitles.nr
                 tracking: 0.22
                 color: root.fg
               }
@@ -2426,12 +2427,13 @@ Panel {
                 anchors.left: unitTitle.right
                 anchors.leftMargin: Style.space(7)
                 anchors.verticalCenter: parent.verticalCenter
-                on: root.stageOn(root.stage)
+                on: root.stageOn(root.advancedView ? root.stage : "nr")
               }
               Row {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Style.space(4)
+                visible: root.advancedView
                 // Reordering: shift this unit one place along the chain. The
                 // rail above redraws, so where it landed is visible immediately.
                 Push {
@@ -2448,9 +2450,11 @@ Panel {
             }
             Loader {
               width: parent.width
-              sourceComponent: root.stage === "eq" ? eqUnit
+              sourceComponent: !root.advancedView ? nrUnit
+                             : root.stage === "eq" ? eqUnit
                              : root.stage === "pitch" ? pitchUnit
                              : root.stage === "comp" ? compUnit
+                             : root.stage === "enhance" ? enhanceUnit
                              : root.stage === "limit" ? limiterUnit
                              : root.stage === "gate" ? gateUnit
                              : root.stage === "nr" ? nrUnit

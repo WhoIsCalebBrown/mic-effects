@@ -88,6 +88,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("input", "alsa_input.usb-Mic"), 0)
         self.assertEqual(self.requests()[-1], {"cmd":"set", "mic":{"source":"alsa_input.usb-Mic"}})
 
+    def test_band_settings_validation(self):
+        cli.validate_settings({"enhanceBands":{"comp":[1,0.8,0.4], "eqOn":[True, False]}})
+        for bands in ({"comp":[1,2]}, {"eqOn":[1,0]}, {"eqRange":[1,"bad"]}, {"bad":[]}, []):
+            with self.subTest(bands=bands), self.assertRaises(ValueError):
+                cli.validate_settings({"enhanceBands":bands})
+
     def test_invalid_settings_schema_rejected(self):
         for settings in ({"enabled":"false"}, {"source":"mic"}, {"eq":[{"freq":100,"gain":2,"q":1,"bogus":1}]}):
             with self.subTest(settings=settings), self.assertRaises(ValueError): cli.validate_settings(settings)

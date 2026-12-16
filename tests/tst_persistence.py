@@ -15,6 +15,22 @@ def exercise(base):
                PIPEWIRE_REMOTE='nonexistent-test-graph')
     path = base / 'mic-effects'
     cfg = path / 'config.json'
+    # Compare against an explicitly padded render for each NR engine. Compensation
+    # must preserve both the leading impulse and the last frame.
+    import array
+    for algorithm in ('rnnoise', 'classic'):
+        settings = dict(highPass=False, voiceIsolation=True, nrAlgorithm=algorithm,
+                        voiceIsolationIntensity=0)
+        dry = array.array('f', [0.125] + [0.] * 3000 + [-0.125])
+        result = subprocess.check_output([sys.argv[1], 'render-aligned'], env=env,
+                                         input=json.dumps(settings).encode()+b'\n'+dry.tobytes())
+        wet = array.array('f', result)
+        delay = 1440 if algorithm == 'rnnoise' else 2047
+        padded = subprocess.check_output([sys.argv[1], 'render'], env=env,
+                                         input=json.dumps(settings).encode()+b'\n'+dry.tobytes()+bytes(4*delay))
+        assert result == padded[4*delay:] and len(wet) == len(dry)
+        # Classic still filters at minimum intensity. Check timing and polarity, not unity gain.
+        assert wet[0] > .05 and wet[-1] < -.05, (algorithm, wet[0], wet[-1])
     proc = subprocess.Popen([sys.argv[1], 'run'], env=env, stderr=subprocess.DEVNULL)
     try:
         with socket.socket(socket.AF_UNIX) as sock:
@@ -56,6 +72,11 @@ def exercise(base):
             cli = Path(__file__).resolve().parents[1] / 'scripts/mic-effects'
             def run(*args):
                 return subprocess.check_output([sys.executable, cli, *args], env=env, timeout=5)
+            # v1.3 ran Enhance inside Limit, even for a custom order.
+            call('set', mic={'settings': {'chain':['nr','limit','eq']}})
+            assert call('get')['mic']['settings']['chain'][:4] == ['nr','enhance','limit','eq']
+            call('set', mic={'settings': {'chain':['enhance','nr','limit','eq']}})
+            assert call('get')['mic']['settings']['chain'][:4] == ['enhance','nr','limit','eq']
             run('preset', 'studio-smooth')
             assert json.loads(run('status'))['estimatedLatencyMs'] == 60
             run('export','studio-smooth',str(base/'sample.json'))

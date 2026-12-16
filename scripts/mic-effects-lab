@@ -56,6 +56,65 @@ def analyze(samples, rate=RATE):
             'gainDb': round(max(-12,min(18,-18-voice)),1), 'gateThreshold': round(max(0,min(1,(floor+60)/45)),3),
             'eq':[{'type':'highpass','freq':90,'gain':0}], 'deEsser':0.0}
 
+def validate_take(samples, rate=RATE, room=False):
+    if len(samples) < rate * 3:
+        return {'valid': False, 'reason': 'Take is too short; record at least 3 seconds.'}
+    peak = max(abs(float(v)) for v in samples)
+    if peak >= 0.999:
+        return {'valid': False, 'reason': 'Take is clipped; lower input gain and repeat.'}
+    if peak < (1e-6 if room else .003):
+        return {'valid': False, 'reason': 'Take is too quiet; check the source and repeat.'}
+    return {'valid': True, 'reason': 'Take level looks usable.'}
+
+def nr_settings(source):
+    algorithm = source.get('nrAlgorithm', 'auto')
+    if not source.get('enabled', True) or not source.get('voiceIsolation') or algorithm == 'off':
+        raise ValueError('Engage noise reduction before auditioning removed audio')
+    if algorithm == 'auto':
+        algorithm = 'rnnoise' if source.get('studioMode') else 'classic'
+    keys = ('voiceIsolationIntensity', 'speechAssist', 'keySuppression', 'floorAdapt',
+            'speechStrength', 'keyStrength', 'floorStrength')
+    return dict({k:source[k] for k in keys if k in source}, enabled=True,
+                voiceIsolation=True, nrAlgorithm=algorithm, highPass=False, chain=['nr'])
+
+
+def noise_residual(dry, denoised):
+    # render-aligned compensates the active engine, including fallback.
+    if len(denoised) != len(dry):
+        raise ValueError('incomplete noise reduction render')
+    return array.array('f', (max(-.98, min(.98, a-b)) for a,b in zip(dry, denoised)))
+
+TAKES = {'room':'Room noise', 'quiet':'Quiet voice', 'normal':'Normal voice',
+         'loud':'Loud voice', 'sibilance':'Sibilance', 'keyboard':'Keyboard'}
+
+
+def calibration_set(directory, analyze_set=False):
+    ready, invalid, profiles = [], {}, {}
+    for key, label in TAKES.items():
+        path = pathlib.Path(directory) / (label.lower().replace(' ', '-') + '.raw')
+        try:
+            samples = read_raw(path)
+            result = validate_take(samples, room=key in ('room', 'keyboard'))
+        except FileNotFoundError:
+            continue
+        except (ValueError, PermissionError):
+            invalid[label] = 'Cannot read this recording. Record it again.'
+            continue
+        if not result['valid']:
+            invalid[label] = result['reason']
+            continue
+        ready.append(label)
+        if analyze_set:
+            profiles[key] = samples
+    if not analyze_set:
+        return {'ready': ready, 'invalid': invalid}
+    for label in TAKES.values():
+        if label not in ready:
+            reason = invalid.get(label, 'Record this take first.')
+            raise ValueError(f'{len(ready)}/{len(TAKES)} takes ready. {label}: {reason}')
+    return recommend(profiles)
+
+
 def recommend(profiles, rate=RATE):
     import numpy as np
     required = ('room','quiet','normal','loud','keyboard','sibilance')
@@ -130,7 +189,7 @@ def stereo_to_mono(samples, channel='mono'):
 
 def capture(args):
     validate_source(args.source)
-    _clear_private_output(args.output)
+    # Keep the previous good take until its replacement is written atomically.
     recorder=shutil.which('pw-record')
     if not recorder: raise RuntimeError('pw-record is required for explicit microphone capture')
     cmd=capture_command(recorder,args)
@@ -187,22 +246,36 @@ def main():
     a=sub.add_parser('analyze'); a.add_argument('input')
     e=sub.add_parser('export'); e.add_argument('input'); e.add_argument('output')
     pl=sub.add_parser('play'); pl.add_argument('input'); pl.add_argument('--loop',action='store_true')
-    cal=sub.add_parser('recommend'); cal.add_argument('directory')
+    for name in ('inventory', 'recommend'):
+        sub.add_parser(name).add_argument('directory')
     clean=sub.add_parser('cleanup'); clean.add_argument('directory')
     r=sub.add_parser('render'); r.add_argument('input'); r.add_argument('output'); r.add_argument('--settings-json',required=True)
     solo=sub.add_parser('solo'); solo.add_argument('input'); solo.add_argument('output')
     solo.add_argument('center',type=float); solo.add_argument('width',type=float)
+    residual=sub.add_parser('noise-only'); residual.add_argument('input'); residual.add_argument('output'); residual.add_argument('--settings-json',required=True)
+    check=sub.add_parser('validate'); check.add_argument('input'); check.add_argument('--room',action='store_true')
     args=p.parse_args()
     if args.command=='capture': capture(args)
     elif args.command=='solo':
         _clear_private_output(args.output)
         _atomic_bytes(args.output,isolate(read_raw(args.input),args.center,args.width).tobytes())
         print('Audition ready · Play processed')
+    elif args.command=='validate': print(json.dumps(validate_take(read_raw(args.input), room=args.room)))
+    elif args.command=='noise-only':
+        _clear_private_output(args.output)
+        settings = nr_settings(json.loads(args.settings_json))
+        dry = read_raw(args.input)
+        daemon = shutil.which('mic-effects-server') or os.path.expanduser('~/.local/lib/mic-effects/mic-effects-server')
+        payload = json.dumps(settings).encode() + b'\n' + array.array('f',dry).tobytes()
+        result = subprocess.run([daemon,'render-aligned'],input=payload,stdout=subprocess.PIPE,check=True)
+        nr = array.array('f')
+        nr.frombytes(result.stdout)
+        _atomic_bytes(args.output,noise_residual(dry,nr).tobytes())
+        print('Noise-only residual ready · may contain speech leakage; local audition only')
     elif args.command=='analyze': print(json.dumps(analyze(read_raw(args.input))))
     elif args.command=='export': write_wav(args.output,read_raw(args.input)); print('WAV exported')
-    elif args.command=='recommend':
-        d=pathlib.Path(args.directory); names={'room':'room-noise','quiet':'quiet-voice','normal':'normal-voice','loud':'loud-voice','sibilance':'sibilance','keyboard':'keyboard'}
-        print(json.dumps(recommend({k:read_raw(d/(v+'.raw')) for k,v in names.items()})))
+    elif args.command in ('inventory', 'recommend'):
+        print(json.dumps(calibration_set(args.directory, args.command == 'recommend')))
     elif args.command=='cleanup':
         d=pathlib.Path(args.directory).resolve(); runtime=pathlib.Path(os.environ.get('XDG_RUNTIME_DIR','/dev/shm')).resolve()
         if d.parent!=runtime or d.name!='mic-effects-lab-'+(os.environ.get('USER') or 'user'): raise RuntimeError('refusing cleanup outside the private lab directory')
@@ -230,4 +303,16 @@ def main():
 
 if __name__=='__main__':
     try: raise SystemExit(main())
-    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as e: print(str(e),file=sys.stderr); raise SystemExit(1)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, ImportError) as e:
+        if isinstance(e, FileNotFoundError):
+            name = pathlib.Path(e.filename or '').name
+            detail = ('Recording not found. Record the selected take again.' if name.endswith('.raw')
+                      else f'{name} is missing. Check the Microphone Effects installation.')
+        elif isinstance(e, ImportError):
+            detail = 'Analysis requires python-numpy. Install it and try again.'
+        elif isinstance(e, subprocess.CalledProcessError):
+            detail = f'{pathlib.Path(e.cmd[0]).name} stopped. Check the audio device and retry.'
+        else:
+            detail = str(e)
+        print(detail, file=sys.stderr)
+        raise SystemExit(1)

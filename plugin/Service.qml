@@ -64,7 +64,7 @@ Item {
   readonly property real playbackUnderrunSamples: mic.playbackUnderrunSamples || 0
   readonly property int rate: mic.rate || 48000
   readonly property string status: mic.status || ""
-  readonly property var stageOptions: mic.stages || ["hpf","hum","nr","gate","comp","deess","eq","pitch","fx","verb","limit"]
+  readonly property var stageOptions: mic.stages || ["hpf","hum","nr","gate","comp","deess","eq","pitch","fx","verb","enhance","limit"]
   readonly property var eqTypeOptions: mic.eqTypes || ["bell","lowshelf","highshelf","highpass","lowpass","notch"]
   readonly property var voiceOptions: mic.voices || ["none","ringmod","megaphone"]
   readonly property var spaceOptions: mic.spaces || ["none","room","hall","cathedral","echo","underwater"]

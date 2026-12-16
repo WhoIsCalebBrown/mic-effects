@@ -88,7 +88,39 @@ Click a piano key to start a custom latch and add or remove allowed notes; use
 
 For feedback-free monitoring, use headphones before enabling **Mon**.
 
-### Studio tools and listening tests (v1.3)
+### Finding the controls (v1.4)
+
+Open **NR** and use the dropdown beside Studio to choose Automatic, Classic,
+RNNoise or Off. Automatic uses RNNoise with Studio at 48 kHz and Classic
+otherwise. The RNNoise meter shows the model's estimated reduction, not the
+additional processing below. The rack opens on NR; **Simple** hides
+advanced stages without changing their sound. Switch back to see the active
+signal path and hover over a stage for help. If an upgrade leaves the old
+panel loaded, restart the Omarchy shell outside a call (`omarchy-restart-shell`);
+the audio service and the panel can refresh separately.
+
+- **Speech**, **Keys** and **Floor** each have a strength knob. Keys tracks raw
+  transients and aligns them with the denoiser output. Keep NR first for best
+  timing. Floor learns three separate background levels. With RNNoise, speech
+  detection protects word endings for 80 ms. These tools do not separate
+  simultaneous speech and keyboard audio. All three bypass with NR off.
+- **Enhance → Bands** sets low, mid and high compression under MB/Sat and
+  two independently enabled dynamic EQ cuts with center, threshold and range.
+  De-click follows abrupt edges; Room tail follows the decay envelope.
+- **Limit** offers an optional 5 ms lookahead with a 4× interpolated peak
+  estimate, not a certified true-peak guarantee. Engage the limiter to use it.
+  Automatic loudness uses gated K-weighted estimates, up to ±12 dB of gain,
+  before limiter boost and output gain. It is not integrated program loudness.
+- **Pitch** adds confidence-sensitive Natural tuning and Formants compensation
+  for correction, plus two scale-aware harmony levels and intervals. Voice 1
+  at Auto uses the original scale-based third. Try Chorus Angel, Octave Stack
+  and Dream Duet. Studio Smooth and Night Flight keep their previous settings.
+- **Mic Lab** guides six takes with level checks and retries. With NR engaged,
+  choose **Listen → Removed noise**, then **Play**. This subtracts an
+  aligned NR-only render from the selected dry take. It may include speech.
+  Neither the preview nor the residual is sent to the virtual microphone.
+
+### Studio tools and listening tests
 
 **Direct** is flat, **Low Latency** uses classic dynamics without buffered
 noise reduction, and **Balanced** uses RNNoise without the Studio expander
@@ -105,20 +137,23 @@ width and sensitivity. In EQ, drag and release a band, scroll to adjust Q,
 or double-click to reset gain. Freeze holds the spectrum. The 400 ms input
 loudness meter is calibrated for 48 kHz. Click CLIP to clear the latch.
 
-Enhance chips toggle individual processors. Right-click an enabled chip to
-cycle its strength. Multiband compression and saturation share one control.
+**ENH** is a movable stage. Existing chains place it just before **LIMIT**,
+where these effects ran previously. Select an effect to inspect it, then use
+**Engage** and **Amount**. The chain LED lights when any effect or independent
+EQ band is active. Use the arrows to move the whole group. Multiband compression and saturation share one control.
 Room tail attenuates quiet reflections; it does not reconstruct dry speech.
 The optional 4× intersample guard estimates peaks, not a certified true-peak
 ceiling. Feedback guard affects local monitoring only. Use headphones.
 
-**Mic Lab:** Choose Normal voice and record a 10–30 second take, then save
-A and B settings and preview them against that take. Previews render offline,
+**Mic Lab → Record:** Choose Normal voice and record a 10–30 second take.
+Under **Compare**, save A and B settings and preview them against that take. Previews render offline,
 RMS-matched with gain and peak limits. Play or loop the processed take to
-hear it. Solo EQ band and Solo S range isolate frequencies in the selected
+hear it. Under **Listen**, EQ band and S range isolate frequencies in the selected
 recording, not the live microphone. For calibration record every listed take,
-then Analyze set. Review the suggestions and listen before explicitly applying.
+then choose **Analyze set**. This unlocks when all six takes pass validation.
+Reopen Mic Lab to recheck existing takes, or retake a flagged step. Review the suggestions and listen before explicitly applying.
 Changing live rack controls still affects calls; tune outside a meeting.
-Takes live in a private runtime directory until Clean takes or session cleanup.
+Takes live in a private runtime directory until **Clear takes** or session cleanup.
 Export WAV to keep one. Playback goes to the default sink, so avoid loopback
 routing. Recording and playback use `pw-record` and `pw-play`.
 

@@ -106,10 +106,11 @@ json settingsToJson(const MicSettings& s) {
           {"glueComp", s.glueComp}, {"glueCompIntensity", s.glueCompIntensity},
           {"deEsser", s.deEsser}, {"deEsserIntensity", s.deEsserIntensity},
           {"deEsserCenter", s.deEsserCenter}, {"deEsserBandwidth", s.deEsserBandwidth}, {"deEsserSensitivity", s.deEsserSensitivity},
-          {"humFilter", s.humFilter}, {"speechAssist", s.speechAssist}, {"keySuppression", s.keySuppression}, {"floorAdapt", s.floorAdapt}, {"highPass", s.highPass},
+          {"humFilter", s.humFilter}, {"speechAssist", s.speechAssist}, {"speechStrength", s.speechStrength}, {"keySuppression", s.keySuppression}, {"keyStrength", s.keyStrength}, {"floorAdapt", s.floorAdapt}, {"floorStrength", s.floorStrength}, {"highPass", s.highPass},
           {"limiter", s.limiter}, {"limiterBoost", s.limiterBoost},
           {"limiterCeiling", s.limiterCeiling}, {"limiterRelease", s.limiterRelease},
-          {"truePeak", s.truePeak}, {"feedbackGuard", s.feedbackGuard},
+          {"truePeak", s.truePeak}, {"lookaheadLimiter", s.lookaheadLimiter},
+          {"loudnessTarget", s.loudnessTarget}, {"loudnessTargetLufs", s.loudnessTargetLufs}, {"feedbackGuard", s.feedbackGuard},
           {"volume", s.volume},
           {"eq", eqToJson(s.eq)}, {"chain", s.chain}, {"voice", s.voice}, {"space", s.space},
           {"tape", s.tape}, {"ringMod", s.ringMod}, {"megaphone", s.megaphone}, {"vocoder", s.vocoder},
@@ -120,7 +121,8 @@ json settingsToJson(const MicSettings& s) {
           {"enhanceDeClick", s.enhanceDeClick}, {"enhanceDeClickAmount", s.enhanceDeClickAmount},
           {"enhanceExciter", s.enhanceExciter}, {"enhanceExciterAmount", s.enhanceExciterAmount},
           {"enhanceRoomTail", s.enhanceRoomTail}, {"enhanceRoomTailAmount", s.enhanceRoomTailAmount},
-          {"pitch", s.pitch}, {"formant", s.formant}, {"doubler", s.doubler}, {"doublerMix", s.doublerMix},
+          {"enhanceBands", {{"comp", s.enhanceConfig.comp}, {"eqOn", s.enhanceConfig.eqOn}, {"eqCenter", s.enhanceConfig.eqCenter}, {"eqThreshold", s.enhanceConfig.eqThreshold}, {"eqRange", s.enhanceConfig.eqRange}}},
+          {"pitch", s.pitch}, {"formant", s.formant}, {"naturalTune", s.naturalTune}, {"formantPreserve", s.formantPreserve}, {"doubler", s.doubler}, {"doublerMix", s.doublerMix},
           {"slapDelay", s.slapDelay}, {"slapDelayMix", s.slapDelayMix}, {"slapDelayTime", s.slapDelayTime},
           {"longDelay", s.longDelay}, {"longDelayMix", s.longDelayMix}, {"longDelayTime", s.longDelayTime},
           {"longDelayFeedback", s.longDelayFeedback}, {"longDelayTone", s.longDelayTone},
@@ -131,6 +133,8 @@ json settingsToJson(const MicSettings& s) {
           {"autoTune", s.autoTune}, {"autoTuneSpeed", s.autoTuneSpeed}, {"autoTuneAmount", s.autoTuneAmount},
           {"autoTuneHumanize", s.autoTuneHumanize}, {"autoTuneVibrato", s.autoTuneVibrato},
           {"harmony", s.harmony}, {"harmonyMix", s.harmonyMix},
+          {"harmonyInterval1", s.harmonyInterval1}, {"harmonyInterval2", s.harmonyInterval2},
+          {"harmonyMix2", s.harmonyMix2},
           {"autoTuneKey", s.autoTuneKey}, {"autoTuneScale", s.autoTuneScale},
           {"autoTuneNotes", s.autoTuneNotes}};
 }
@@ -186,10 +190,14 @@ void settingsFromJson(const json& value, MicSettings& s) {
   bounded("deEsserCenter", s.deEsserCenter, 2500.f, 10000.f); bounded("deEsserBandwidth", s.deEsserBandwidth, 500.f, 8000.f);
   unit("deEsserSensitivity", s.deEsserSensitivity);
   boolean("highPass", s.highPass); boolean("humFilter", s.humFilter);
-  boolean("speechAssist", s.speechAssist); boolean("keySuppression", s.keySuppression); boolean("floorAdapt", s.floorAdapt);
+  boolean("speechAssist", s.speechAssist); unit("speechStrength", s.speechStrength);
+  boolean("keySuppression", s.keySuppression); unit("keyStrength", s.keyStrength);
+  boolean("floorAdapt", s.floorAdapt); unit("floorStrength", s.floorStrength);
   boolean("limiter", s.limiter); unit("limiterBoost", s.limiterBoost);
   unit("limiterCeiling", s.limiterCeiling); unit("limiterRelease", s.limiterRelease);
-  boolean("truePeak", s.truePeak); boolean("feedbackGuard", s.feedbackGuard);
+  boolean("truePeak", s.truePeak); boolean("lookaheadLimiter", s.lookaheadLimiter);
+  boolean("loudnessTarget", s.loudnessTarget); unit("loudnessTargetLufs", s.loudnessTargetLufs);
+  boolean("feedbackGuard", s.feedbackGuard);
   unit("volume", s.volume);
   string("voice", s.voice); string("space", s.space);
   if (value.contains("eq")) eqFromJson(value["eq"], s.eq);
@@ -200,6 +208,12 @@ void settingsFromJson(const json& value, MicSettings& s) {
       if (!item.is_string()) continue;
       std::string id = item;
       if (std::find(names.begin(), names.end(), id) != names.end() && std::find(chain.begin(), chain.end(), id) == chain.end()) chain.push_back(id);
+    }
+    // Legacy chains ran Enhance as the first part of Limit. Preserve that
+    // position even when the user had moved Limit away from the end.
+    if (!chain.empty() && std::find(chain.begin(), chain.end(), "enhance") == chain.end()) {
+      auto limiter = std::find(chain.begin(), chain.end(), "limit");
+      if (limiter != chain.end()) chain.insert(limiter, "enhance");
     }
     if (!chain.empty()) for (const auto& id : names)
       if (std::find(chain.begin(), chain.end(), id) == chain.end()) chain.push_back(id);
@@ -213,7 +227,13 @@ void settingsFromJson(const json& value, MicSettings& s) {
   boolean("enhanceDeClick", s.enhanceDeClick); unit("enhanceDeClickAmount", s.enhanceDeClickAmount);
   boolean("enhanceExciter", s.enhanceExciter); unit("enhanceExciterAmount", s.enhanceExciterAmount);
   boolean("enhanceRoomTail", s.enhanceRoomTail); unit("enhanceRoomTailAmount", s.enhanceRoomTailAmount);
-  semitone("pitch", s.pitch); semitone("formant", s.formant); boolean("doubler", s.doubler); unit("doublerMix", s.doublerMix);
+  if (value.contains("enhanceBands") && value["enhanceBands"].is_object()) {
+    const auto& b=value["enhanceBands"];
+    auto readFloats=[&](const char* key, auto& target, float lo, float hi) { if(!b.contains(key)||!b[key].is_array()) return; for(size_t i=0;i<std::min(target.size(),b[key].size());++i) if(b[key][i].is_number()) { float v=b[key][i].get<float>(); if(std::isfinite(v)) target[i]=std::clamp(v,lo,hi); } };
+    if(b.contains("eqOn")&&b["eqOn"].is_array()) for(size_t i=0;i<std::min(size_t(2),b["eqOn"].size());++i) if(b["eqOn"][i].is_boolean()) s.enhanceConfig.eqOn[i]=b["eqOn"][i];
+    readFloats("comp",s.enhanceConfig.comp,0,1); readFloats("eqCenter",s.enhanceConfig.eqCenter,80,20000); readFloats("eqThreshold",s.enhanceConfig.eqThreshold,.005f,.5f); readFloats("eqRange",s.enhanceConfig.eqRange,0,1);
+  }
+  semitone("pitch", s.pitch); semitone("formant", s.formant); unit("naturalTune", s.naturalTune); unit("formantPreserve", s.formantPreserve); boolean("doubler", s.doubler); unit("doublerMix", s.doublerMix);
   boolean("slapDelay", s.slapDelay); unit("slapDelayMix", s.slapDelayMix); unit("slapDelayTime", s.slapDelayTime);
   boolean("longDelay", s.longDelay); unit("longDelayMix", s.longDelayMix); unit("longDelayTime", s.longDelayTime);
   unit("longDelayFeedback", s.longDelayFeedback); unit("longDelayTone", s.longDelayTone);
@@ -227,6 +247,8 @@ void settingsFromJson(const json& value, MicSettings& s) {
   boolean("autoTune", s.autoTune); unit("autoTuneSpeed", s.autoTuneSpeed); unit("autoTuneAmount", s.autoTuneAmount);
   unit("autoTuneHumanize", s.autoTuneHumanize); unit("autoTuneVibrato", s.autoTuneVibrato);
   boolean("harmony", s.harmony); unit("harmonyMix", s.harmonyMix);
+  bounded("harmonyInterval1", s.harmonyInterval1, 0.f, 12.f); bounded("harmonyInterval2", s.harmonyInterval2, 0.f, 12.f);
+  unit("harmonyMix2", s.harmonyMix2);
   string("autoTuneKey", s.autoTuneKey); string("autoTuneScale", s.autoTuneScale);
   if (value.contains("autoTuneNotes") && value["autoTuneNotes"].is_array()) {
     std::vector<std::string> notes;
@@ -742,7 +764,7 @@ int client(const std::string& socketPath, const json& request) {
 
 int main(int argc, char** argv) {
   std::string command = argc > 1 ? argv[1] : "run";
-  if (command == "render") {
+  if (command == "render" || command == "render-aligned") {
     std::string line;
     if (!std::getline(std::cin, line)) return 2;
     json settings;
@@ -753,15 +775,28 @@ int main(int argc, char** argv) {
     constexpr int rate = 48000;
     processor.setRate(rate);
     processor.setSettings(s);
+    // Resolve the actual engine here, including fallback. Skip priming
+    // samples and flush the same number of zeros to preserve take length.
+    const unsigned delay = command == "render-aligned" ? reportedLatencySamples(s, rate, processor.noiseReady()) : 0;
+    unsigned skip = delay;
     std::vector<float> buffer(1024);
+    auto render = [&](unsigned count) {
+      processor.process(buffer.data(), count);
+      const unsigned drop = std::min(skip, count);
+      skip -= drop;
+      std::cout.write(reinterpret_cast<const char*>(buffer.data() + drop), (count-drop)*sizeof(float));
+    };
     while (std::cin) {
       std::cin.read(reinterpret_cast<char*>(buffer.data()), buffer.size() * sizeof(float));
-      std::streamsize bytes = std::cin.gcount();
-      bytes -= bytes % static_cast<std::streamsize>(sizeof(float));
-      int count = static_cast<int>(bytes / sizeof(float));
+      unsigned count = std::cin.gcount() / sizeof(float);
       if (!count) break;
-      processor.process(buffer.data(), count);
-      std::cout.write(reinterpret_cast<const char*>(buffer.data()), bytes);
+      render(count);
+    }
+    for (unsigned remaining = delay; remaining;) {
+      const unsigned count = std::min<unsigned>(remaining, buffer.size());
+      std::fill_n(buffer.begin(), count, 0.f);
+      render(count);
+      remaining -= count;
     }
     return std::cout ? 0 : 1;
   }
@@ -769,7 +804,7 @@ int main(int argc, char** argv) {
   if (command == "status") return client(runtime, {{"cmd", "get"}});
   if (command == "quit") return client(runtime, {{"cmd", "quit"}});
   if (command != "run") {
-    fprintf(stderr, "usage: mic-effects-server [run|status|quit|render]\n");
+    fprintf(stderr, "usage: mic-effects-server [run|status|quit|render|render-aligned]\n");
     return 2;
   }
   signal(SIGINT, onSignal);

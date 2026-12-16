@@ -27,6 +27,11 @@ int main() {
   direct.highPass = false;
   const int directDelay = impulseOffset(direct);
   assert(directDelay == 0);
+  auto guarded = direct; guarded.limiter = guarded.lookaheadLimiter = true;
+  assert(impulseOffset(guarded) == 240);
+  assert(reportedLatencySamples(guarded,48000) == 240);
+  auto natural = direct; natural.autoTune = true; natural.autoTuneAmount = 1; natural.formantPreserve = .7f;
+  assert(reportedLatencySamples(natural,48000) == 671 + 855);
   auto spectral = direct;
   spectral.voiceIsolation = true;
   const unsigned spectralDelay = impulseOffset(spectral);
