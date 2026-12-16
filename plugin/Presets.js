@@ -59,27 +59,73 @@ function studio(vocal) {
   return s
 }
 
+// Original effects chains, not voice models. Keep the singer's selected key.
+function tone(key, label, style, description, patch) {
+  return { key: key, label: label, group: style ? 'Music' : 'Studio', style: style,
+           description: description, set: Object.assign(studio(false), style ? {
+             autoTune: true, autoTuneScale: 'minor', voiceIsolationIntensity: 0.68,
+             noiseGateIntensity: 0.58, spaceLowCut: 0.32
+           } : {}, patch) }
+}
+
 var mic = [
-  { key: "broadcast-speech", label: "Broadcast", set: { highPass: true, eqPreset: "broadcast", autoLevel: true, autoLevelRatio: 0.55, autoLevelThreshold: 0.58, deEsser: true, enhance: true, enhanceAmount: 0.42 } },
-  { key: "crystal-speech", label: "Crystal", set: { highPass: true, eqPreset: "clarity", autoLevel: true, autoLevelRatio: 0.48, autoLevelThreshold: 0.54, deEsser: true, deEsserIntensity: 0.42, enhance: true, enhanceAmount: 0.3 } },
-  { key: "late-night", label: "Late Night", set: { highPass: true, eqPreset: "warm", autoLevel: true, autoLevelRatio: 0.68, autoLevelThreshold: 0.67, noiseGate: true, noiseGateIntensity: 0.48, deEsser: true, enhance: true, enhanceAmount: 0.58 } },
-  { key: "clean", label: "Clean", set: { voiceIsolation: false, noiseGate: false, autoLevel: false, deEsser: false, humFilter: false, highPass: true, eqPreset: "flat", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
-  { key: "voice", label: "Voice", set: { voiceIsolation: true, voiceIsolationIntensity: 0.6, noiseGate: false, autoLevel: false, deEsser: false, humFilter: false, highPass: true, eqPreset: "flat", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
-  { key: "meeting", label: "Meeting", set: { voiceIsolation: true, voiceIsolationIntensity: 0.7, noiseGate: true, noiseGateIntensity: 0.55, autoLevel: true, autoLevelIntensity: 0.6, autoLevelRatio: 0.6, autoLevelThreshold: 0.6, deEsser: true, deEsserIntensity: 0.5, humFilter: false, highPass: true, eqPreset: "clarity", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
-  { key: "studio-smooth", label: "Studio Smooth", set: studio(false) },
-  { key: "night-flight", label: "Night Flight", set: studio(true) },
-  { key: "podcast", label: "Podcast", set: { voiceIsolation: true, voiceIsolationIntensity: 0.4, noiseGate: false, autoLevel: true, autoLevelIntensity: 0.5, autoLevelRatio: 0.5, autoLevelThreshold: 0.5, deEsser: true, deEsserIntensity: 0.6, humFilter: false, highPass: true, eqPreset: "podcast", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
-  { key: "tunedtrap", label: "Tuned Trap", set: { voiceIsolation: false, noiseGate: false, autoLevel: true, autoLevelIntensity: 0.70, autoLevelRatio: 0.70, autoLevelThreshold: 0.70, compMix: 0.90, glueComp: true, glueCompIntensity: 0.42, deEsser: true, deEsserIntensity: 0.65, humFilter: false, highPass: true, eqPreset: "tunedtrap", chain: ["hpf", "nr", "gate", "deess", "pitch", "comp", "eq", "fx", "verb", "hum", "enhance", "limit"], voice: "none", tape: true, tapeMix: 0.25, ringMod: false, megaphone: false, space: "hall", spaceSize: 0.58, spaceDecay: 0.68, spaceTone: 0.42, spacePreDelay: 0.20, spaceDiffusion: 0.72, spaceLowCut: 0.20, spaceModRate: 0.30, spaceModDepth: 0.06, spaceMix: 0.78, autoTune: true, autoTuneSpeed: 0.92, autoTuneAmount: 0.92, autoTuneScale: "minor", pitch: 0, formant: 0, doubler: true, doublerMix: 0.26, pitchMix: 1.0 } }
-  ,{ key: "neon", label: "Neon", set: { autoTune: true, autoTuneSpeed: 0.92, autoTuneScale: "minor", eqPreset: "bright", ringMod: true, ringModMix: 0.12, space: "echo", spaceMix: 0.35, longDelay: true, longDelayMix: 0.24, longDelayFeedback: 0.28 } }
-  ,{ key: "dreamscape", label: "Dreamscape", set: { autoTune: true, autoTuneSpeed: 0.35, autoTuneScale: "major", doubler: true, doublerMix: 0.28, space: "hall", spaceSize: 0.8, spaceDecay: 0.82, spaceMix: 0.48, longDelay: true, longDelayMix: 0.24 } }
-  ,{ key: "chorus-angel", label: "Chorus Angel", set: { autoTune: true, autoTuneSpeed: 0.3, autoTuneScale: "major", harmony: true, harmonyInterval1: 4, harmonyInterval2: 7, harmonyMix: 0.22, harmonyMix2: 0.16, space: "hall", spaceMix: 0.32 } }
-  ,{ key: "octave-stack", label: "Octave Stack", set: { autoTune: true, autoTuneSpeed: 0.55, autoTuneScale: "minor", harmony: true, harmonyInterval1: 3, harmonyInterval2: 12, harmonyMix: 0.25, harmonyMix2: 0.18, doubler: true, doublerMix: 0.24 } }
-  ,{ key: "dream-duet", label: "Dream Duet", set: { autoTune: true, autoTuneSpeed: 0.22, naturalTune: 0.55, formantPreserve: 0.65, autoTuneScale: "major", harmony: true, harmonyInterval1: 5, harmonyInterval2: 9, harmonyMix: 0.18, harmonyMix2: 0.2, space: "hall", spaceDecay: 0.78, spaceMix: 0.4, longDelay: true, longDelayMix: 0.2 } }
-  ,{ key: "dark-matter", label: "Dark Matter", set: { autoTune: true, autoTuneSpeed: 0.55, autoTuneScale: "minor", pitch: -5, formant: -2, tape: true, tapeMix: 0.35, space: "cathedral", spaceDecay: 0.8, spaceMix: 0.42 } }
-  ,{ key: "telephone", label: "Telephone", set: { eqPreset: "telephone", autoTune: false, space: "none" } }
-  ,{ key: "intercom", label: "Intercom", set: { eqPreset: "oldradio", megaphone: true, megaphoneMix: 0.3, autoTune: false, space: "none" } }
-  ,{ key: "vocoder", label: "Vocoder", set: { vocoder: true, vocoderMix: 0.8, autoTune: true, autoTuneSpeed: 1, autoTuneScale: "chromatic", pitch: 0, formant: -3, ringMod: true, ringModMix: 0.22, space: "none" } },
-  { key: "direct", label: "Direct", set: { enabled: true, studioMode: false, voiceIsolation: false, nrAlgorithm: "off", noiseGate: false, autoLevel: false, deEsser: false, highPass: false, humFilter: false, limiter: false, eqPreset: "flat", eq: [], voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0, doubler: false, slapDelay: false, longDelay: false, tape: false, ringMod: false, megaphone: false } },
-  { key: "low-latency", label: "Low Latency", set: { enabled: true, studioMode: false, voiceIsolation: false, nrAlgorithm: "off", noiseGate: false, autoLevel: true, autoLevelThreshold: 0.4, autoLevelRatio: 0.25, deEsser: true, highPass: true, humFilter: false, limiter: false, eqPreset: "flat", eq: [], voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0, doubler: false, slapDelay: false, longDelay: false, tape: false, ringMod: false, megaphone: false, chain: ["hpf", "hum", "gate", "comp", "deess", "eq", "fx", "verb", "pitch", "nr", "enhance", "limit"] } },
-  { key: "balanced", label: "Balanced", set: { enabled: true, studioMode: true, voiceIsolation: true, nrAlgorithm: "rnnoise", voiceIsolationIntensity: 0.72, noiseGate: false, autoLevel: true, autoLevelRatio: 0.48, autoLevelThreshold: 0.58, deEsser: false, highPass: true, humFilter: false, limiter: false, eqPreset: "studio", eq: eq[0].bands, voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0, doubler: false, slapDelay: false, longDelay: false, tape: false, ringMod: false, megaphone: false, chain: ["hpf", "nr", "comp", "eq", "hum", "gate", "deess", "pitch", "fx", "verb", "enhance", "limit"] } }
+  tone('orbit-lead', 'Orbit Lead', 'Travis Scott', 'Wide hard lock', {
+    autoTuneSpeed: 1, doubler: true, doublerMix: 0.34, tape: true, tapeMix: 0.22,
+    space: 'hall', spaceMix: 0.32, spaceTone: 0.32, spaceDecay: 0.74,
+    longDelay: true, longDelayMix: 0.24, longDelayTime: 0.36, longDelayFeedback: 0.43 }),
+  tone('violet-haze', 'Violet Haze', 'Travis Scott', 'Airy fifth', {
+    autoTuneSpeed: 0.83, harmony: true, harmonyInterval1: 7, harmonyMix: 0.17,
+    space: 'cathedral', spaceSize: 0.86, spaceMix: 0.46, spaceDecay: 0.79, spacePreDelay: 0.24 }),
+  tone('launch-code', 'Launch Code', 'Travis Scott', 'Low echo', {
+    autoTuneSpeed: 0.96, formant: -2, pitch: -5, pitchMix: 0.74,
+    longDelay: true, longDelayTime: 0.52, longDelayFeedback: 0.51, longDelayMix: 0.32 }),
+  tone('after-hours', 'After Hours', 'Drake', 'Soft lead', {
+    autoTuneSpeed: 0.34, autoTuneAmount: 0.62, naturalTune: 0.72, formantPreserve: 0.8,
+    autoTuneHumanize: 0.45, space: 'room', spaceMix: 0.09, spaceSize: 0.22 }),
+  tone('rain-glass', 'Rain Glass', 'Drake', 'Dark double', {
+    autoTuneSpeed: 0.53, naturalTune: 0.46, formantPreserve: 0.7, doubler: true, doublerMix: 0.16,
+    longDelay: true, longDelayTone: 0.24, longDelayMix: 0.16, space: 'hall', spaceMix: 0.18 }),
+  tone('night-note', 'Night Note', 'Drake', 'Tape slapback', {
+    autoTuneSpeed: 0.42, autoTuneAmount: 0.73, autoTuneHumanize: 0.55, naturalTune: 0.5,
+    tape: true, tapeMix: 0.25, slapDelay: true, slapDelayMix: 0.12, slapDelayTime: 0.25 }),
+  tone('redline', 'Redline', 'Yeat', 'Bright saturation', {
+    autoTuneSpeed: 1, formant: 1.5, tape: true, tapeMix: 0.48, doubler: true, doublerMix: 0.36,
+    enhanceExciter: true, enhanceExciterAmount: 0.32 }),
+  tone('sub-shift', 'Sub Shift', 'Yeat', 'Low octave', {
+    autoTuneSpeed: 0.99, formant: -3, pitch: -12, pitchMix: 0.38,
+    tape: true, tapeMix: 0.39, space: 'room', spaceMix: 0.14 }),
+  tone('ion-stack', 'Ion Stack', 'Yeat', 'Metallic stack', {
+    autoTuneSpeed: 1, harmony: true, harmonyInterval1: 7, harmonyInterval2: 12,
+    harmonyMix: 0.17, harmonyMix2: 0.22, ringMod: true, ringModMix: 0.08, slapDelay: true, slapDelayMix: 0.19 }),
+  tone('booth', 'Dry Booth', '', 'Natural, lightly compressed narration', {
+    autoLevelRatio: 0.2, voiceIsolationIntensity: 0.58, noiseGate: false, deEsserIntensity: 0.34 }),
+  tone('velvet-radio', 'Velvet Radio', '', 'Warm broadcast voice with controlled lows', {
+    autoLevelRatio: 0.48, deEsserIntensity: 0.62, enhance: true, enhanceAmount: 0.24, enhanceDePlosive: true }),
+  { key: 'pocket-fm', label: 'Pocket FM', group: 'Fun', description: 'A small, worn-out radio speaker',
+    set: { eqPreset: 'lofi', tape: true, tapeMix: 0.56, megaphone: true, megaphoneMix: 0.35, limiter: true } },
+  { key: 'moon-mouse', label: 'Moon Mouse', group: 'Fun', description: 'Tiny pitched-up voice in a big room',
+    set: { pitch: 7, formant: 3, space: 'hall', spaceMix: 0.28, slapDelay: true, slapDelayMix: 0.16, limiter: true } },
+
+  { key: "broadcast-speech", group: "Studio", label: "Broadcast", set: { highPass: true, eqPreset: "broadcast", autoLevel: true, autoLevelRatio: 0.55, autoLevelThreshold: 0.58, deEsser: true, enhance: true, enhanceAmount: 0.42 } },
+  { key: "crystal-speech", group: "Studio", label: "Crystal", set: { highPass: true, eqPreset: "clarity", autoLevel: true, autoLevelRatio: 0.48, autoLevelThreshold: 0.54, deEsser: true, deEsserIntensity: 0.42, enhance: true, enhanceAmount: 0.3 } },
+  { key: "late-night", group: "Studio", label: "Late Night", set: { highPass: true, eqPreset: "warm", autoLevel: true, autoLevelRatio: 0.68, autoLevelThreshold: 0.67, noiseGate: true, noiseGateIntensity: 0.48, deEsser: true, enhance: true, enhanceAmount: 0.58 } },
+  { key: "clean", group: "Utility", label: "Clean", set: { voiceIsolation: false, noiseGate: false, autoLevel: false, deEsser: false, humFilter: false, highPass: true, eqPreset: "flat", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
+  { key: "voice", group: "Utility", label: "Voice", set: { voiceIsolation: true, voiceIsolationIntensity: 0.6, noiseGate: false, autoLevel: false, deEsser: false, humFilter: false, highPass: true, eqPreset: "flat", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
+  { key: "meeting", group: "Utility", label: "Meeting", set: { voiceIsolation: true, voiceIsolationIntensity: 0.7, noiseGate: true, noiseGateIntensity: 0.55, autoLevel: true, autoLevelIntensity: 0.6, autoLevelRatio: 0.6, autoLevelThreshold: 0.6, deEsser: true, deEsserIntensity: 0.5, humFilter: false, highPass: true, eqPreset: "clarity", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
+  { key: "studio-smooth", group: "Studio", label: "Studio Smooth", set: studio(false) },
+  { key: "night-flight", group: "Music", label: "Night Flight", set: studio(true) },
+  { key: "podcast", group: "Studio", label: "Podcast", set: { voiceIsolation: true, voiceIsolationIntensity: 0.4, noiseGate: false, autoLevel: true, autoLevelIntensity: 0.5, autoLevelRatio: 0.5, autoLevelThreshold: 0.5, deEsser: true, deEsserIntensity: 0.6, humFilter: false, highPass: true, eqPreset: "podcast", voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0 } },
+  { key: "tunedtrap", group: "Music", label: "Tuned Trap", set: { voiceIsolation: false, noiseGate: false, autoLevel: true, autoLevelIntensity: 0.70, autoLevelRatio: 0.70, autoLevelThreshold: 0.70, compMix: 0.90, glueComp: true, glueCompIntensity: 0.42, deEsser: true, deEsserIntensity: 0.65, humFilter: false, highPass: true, eqPreset: "tunedtrap", chain: ["hpf", "nr", "gate", "deess", "pitch", "comp", "eq", "fx", "verb", "hum", "enhance", "limit"], voice: "none", tape: true, tapeMix: 0.25, ringMod: false, megaphone: false, space: "hall", spaceSize: 0.58, spaceDecay: 0.68, spaceTone: 0.42, spacePreDelay: 0.20, spaceDiffusion: 0.72, spaceLowCut: 0.20, spaceModRate: 0.30, spaceModDepth: 0.06, spaceMix: 0.78, autoTune: true, autoTuneSpeed: 0.92, autoTuneAmount: 0.92, autoTuneScale: "minor", pitch: 0, formant: 0, doubler: true, doublerMix: 0.26, pitchMix: 1.0 } }
+  ,{ key: "neon", group: "Music", label: "Neon", set: { autoTune: true, autoTuneSpeed: 0.92, autoTuneScale: "minor", eqPreset: "bright", ringMod: true, ringModMix: 0.12, space: "echo", spaceMix: 0.35, longDelay: true, longDelayMix: 0.24, longDelayFeedback: 0.28 } }
+  ,{ key: "dreamscape", group: "Music", label: "Dreamscape", set: { autoTune: true, autoTuneSpeed: 0.35, autoTuneScale: "major", doubler: true, doublerMix: 0.28, space: "hall", spaceSize: 0.8, spaceDecay: 0.82, spaceMix: 0.48, longDelay: true, longDelayMix: 0.24 } }
+  ,{ key: "chorus-angel", group: "Music", label: "Chorus Angel", set: { autoTune: true, autoTuneSpeed: 0.3, autoTuneScale: "major", harmony: true, harmonyInterval1: 4, harmonyInterval2: 7, harmonyMix: 0.22, harmonyMix2: 0.16, space: "hall", spaceMix: 0.32 } }
+  ,{ key: "octave-stack", group: "Music", label: "Octave Stack", set: { autoTune: true, autoTuneSpeed: 0.55, autoTuneScale: "minor", harmony: true, harmonyInterval1: 3, harmonyInterval2: 12, harmonyMix: 0.25, harmonyMix2: 0.18, doubler: true, doublerMix: 0.24 } }
+  ,{ key: "dream-duet", group: "Music", label: "Dream Duet", set: { autoTune: true, autoTuneSpeed: 0.22, naturalTune: 0.55, formantPreserve: 0.65, autoTuneScale: "major", harmony: true, harmonyInterval1: 5, harmonyInterval2: 9, harmonyMix: 0.18, harmonyMix2: 0.2, space: "hall", spaceDecay: 0.78, spaceMix: 0.4, longDelay: true, longDelayMix: 0.2 } }
+  ,{ key: "dark-matter", group: "Fun", label: "Dark Matter", set: { autoTune: true, autoTuneSpeed: 0.55, autoTuneScale: "minor", pitch: -5, formant: -2, tape: true, tapeMix: 0.35, space: "cathedral", spaceDecay: 0.8, spaceMix: 0.42 } }
+  ,{ key: "telephone", group: "Fun", label: "Telephone", set: { eqPreset: "telephone", autoTune: false, space: "none" } }
+  ,{ key: "intercom", group: "Fun", label: "Intercom", set: { eqPreset: "oldradio", megaphone: true, megaphoneMix: 0.3, autoTune: false, space: "none" } }
+  ,{ key: "vocoder", group: "Fun", label: "Vocoder", set: { vocoder: true, vocoderMix: 0.8, autoTune: true, autoTuneSpeed: 1, autoTuneScale: "chromatic", pitch: 0, formant: -3, ringMod: true, ringModMix: 0.22, space: "none" } },
+  { key: "direct", group: "Utility", label: "Direct", set: { enabled: true, studioMode: false, voiceIsolation: false, nrAlgorithm: "off", noiseGate: false, autoLevel: false, deEsser: false, highPass: false, humFilter: false, limiter: false, eqPreset: "flat", eq: [], voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0, doubler: false, slapDelay: false, longDelay: false, tape: false, ringMod: false, megaphone: false } },
+  { key: "low-latency", group: "Utility", label: "Low Latency", set: { enabled: true, studioMode: false, voiceIsolation: false, nrAlgorithm: "off", noiseGate: false, autoLevel: true, autoLevelThreshold: 0.4, autoLevelRatio: 0.25, deEsser: true, highPass: true, humFilter: false, limiter: false, eqPreset: "flat", eq: [], voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0, doubler: false, slapDelay: false, longDelay: false, tape: false, ringMod: false, megaphone: false, chain: ["hpf", "hum", "gate", "comp", "deess", "eq", "fx", "verb", "pitch", "nr", "enhance", "limit"] } },
+  { key: "balanced", group: "Utility", label: "Balanced", set: { enabled: true, studioMode: true, voiceIsolation: true, nrAlgorithm: "rnnoise", voiceIsolationIntensity: 0.72, noiseGate: false, autoLevel: true, autoLevelRatio: 0.48, autoLevelThreshold: 0.58, deEsser: false, highPass: true, humFilter: false, limiter: false, eqPreset: "studio", eq: eq[0].bands, voice: "none", space: "none", autoTune: false, pitch: 0, formant: 0, doubler: false, slapDelay: false, longDelay: false, tape: false, ringMod: false, megaphone: false, chain: ["hpf", "nr", "comp", "eq", "hum", "gate", "deess", "pitch", "fx", "verb", "enhance", "limit"] } }
 ]

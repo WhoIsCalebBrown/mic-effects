@@ -12,6 +12,7 @@ Item {
     if (connected && !Quickshell.socketAvailable) connected = false
     connectionStateChanged()
   }
-  function write(message) {}
+  property string lastWrite: ""
+  function write(message) { lastWrite = message }
   function flush() {}
 }

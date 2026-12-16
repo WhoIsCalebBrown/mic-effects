@@ -409,7 +409,7 @@ Panel {
   readonly property var eqPresets: svc && svc.catalog ? svc.catalog.eq : Presets.eq
   readonly property var micPresets: svc && svc.catalog ? svc.catalog.mic : Presets.mic
   // Meter updates replace the service's state object several times per second.
-  // Keep the ComboBox model stable unless the saved presets actually change.
+  // Keep the library model stable unless the saved presets actually change.
   readonly property string userPresetsKey: JSON.stringify(svc ? svc.userPresets : [])
   readonly property var channelPresets: {
     var userPresets = JSON.parse(userPresetsKey)
@@ -419,7 +419,8 @@ Panel {
       for (var j = 0; j < userPresets.length; j++)
         if (userPresets[j].key === factory.key) { override = userPresets[j]; break }
       out.push({ key: factory.key, label: override ? override.name : factory.label,
-                 description: micPresetDescription(factory.key), favourite: presetPrefs.favourites.indexOf(factory.key) >= 0,
+                 group: factory.group,
+                 description: (factory.style ? factory.style + " · " : "") + (override ? "Saved settings" : factory.description || micPresetDescription(factory.key)), favourite: presetPrefs.favourites.indexOf(factory.key) >= 0,
                  user: !!override, builtin: true, settings: override ? override.settings : null,
                  factory: factory })
       used[factory.key] = true
@@ -464,9 +465,21 @@ Panel {
   }
   function micPresetDescription(key) {
     var descriptions = ({ clean: "Natural input with no added processing", voice: "Clear voice with light isolation", meeting: "Speech clarity for calls", "studio-smooth": "Polished studio voice", "night-flight": "Tuned vocal with space and delay", podcast: "Close, consistent spoken voice", tunedtrap: "Tuned vocal with rhythmic effects" })
-    return descriptions[key] || "Factory microphone preset"
+    var other = {
+      'broadcast-speech': 'Full, even speech', 'crystal-speech': 'Bright articulation', 'late-night': 'Warm, quiet speech',
+      neon: 'Bright metallic echo', dreamscape: 'Wide, airy hall', 'chorus-angel': 'Layered major harmonies',
+      'octave-stack': 'Octave and third', 'dream-duet': 'Soft twin harmonies', 'dark-matter': 'Low cathedral voice',
+      telephone: 'Narrow phone filter', intercom: 'Radio speaker', vocoder: 'Robotic carrier',
+      direct: 'Dry input', 'low-latency': 'Fast speech chain', balanced: 'Light studio processing'
+    }
+    return descriptions[key] || other[key] || "Factory microphone preset"
   }
-  property string presetSearch: ""
+  Settings {
+    id: libraryPrefs
+    fileName: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/mic-effects/groups.ini"
+    category: "Library"
+    property string collections: "[]"
+  }
   property var presetUndo: []
   property var presetRedo: []
   readonly property bool presetModified: !!selectedMicPresetKey && livePresetMatch !== selectedMicPresetKey
@@ -481,7 +494,6 @@ Panel {
     if (from === presetUndo) { presetUndo = from.slice(1); presetRedo = to }
     else { presetRedo = from.slice(1); presetUndo = to }
   }
-  readonly property var visibleChannelPresets: PresetState.filter(channelPresets, presetSearch)
   property string presetNameDraft: "My preset"
   property bool presetEditorOpen: false
   property string presetEditMode: "new"
@@ -632,9 +644,8 @@ Panel {
   }
   function saveSelectedPreset() {
     if (!svc || !selectedMicPresetKey) return
-    var name = presetNameDraft.trim()
-    if (!name.length) return
-    return svc.saveUserPreset(selectedMicPresetKey, name)
+    var preset = channelPreset(selectedMicPresetKey)
+    return !!preset && preset.user && svc.saveUserPreset(preset.key, preset.label)
   }
   function saveNewPreset() {
     if (!svc) return
@@ -1785,7 +1796,7 @@ Panel {
     WheelHandler {
       acceptedModifiers: Qt.ControlModifier
       onWheel: function(event) {
-        var choices = root.visibleChannelPresets
+        var choices = root.channelPresets
         if (!choices.length) return
         var i = root.channelPresetIndex() + (event.angleDelta.y < 0 ? 1 : -1)
         root.applyMicPreset(choices[(i + choices.length) % choices.length].key)
@@ -1798,6 +1809,7 @@ Panel {
   }
 
   onOpenedChanged: {
+    if (!opened) browser.visible = false
     if (!svc) return
     svc.setMeter(opened)            // the real mic opens only while we are looking
     if (opened) svc.refresh()
@@ -2151,90 +2163,22 @@ Panel {
               height: root.rowH
               spacing: Style.space(5)
               Eng { text: "Preset"; width: Style.space(48); anchors.verticalCenter: parent.verticalCenter }
-              ComboBox {
-                id: presetPick
+              ItemDelegate {
+                id: presetPick; objectName: "browsePresets"
                 width: parent.width - Style.space(48) - presetSave.width - presetMore.width - parent.spacing * 3
-                height: parent.height
-                enabled: !!root.svc
-                model: root.visibleChannelPresets
-                textRole: "label"
-                currentIndex: root.channelPresetIndex()
-                onActivated: function(index) {
-                  if (index >= 0 && index < root.visibleChannelPresets.length)
-                    root.applyMicPreset(root.visibleChannelPresets[index].key)
+                height: parent.height; enabled: !!root.svc; padding: Style.space(6)
+                readonly property var chosen: root.channelPreset(root.selectedMicPresetKey)
+                onClicked: {
+                  if (!browser.visible) browser.current = chosen ? chosen.group || "My presets" : "All"
+                  browser.visible = !browser.visible
                 }
                 contentItem: SafeText {
-                  leftPadding: Style.space(7)
-                  rightPadding: Style.space(20)
-                  verticalAlignment: Text.AlignVCenter
-                  text: (presetPick.currentIndex >= 0 ? presetPick.displayText : "Custom settings") + (root.presetModified ? " • modified" : "")
-                  color: root.fg
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body
-                  elide: Text.ElideRight
+                  text: (presetPick.chosen ? presetPick.chosen.label : "Custom settings") + (root.presetModified ? " • modified" : "")
+                  rightPadding: Style.space(16); elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
+                  font.family: root.fontFamily; font.pixelSize: Style.font.body; color: root.fg
                 }
-                indicator: SafeText {
-                  x: presetPick.width - width - Style.space(7)
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: "⌄"
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body
-                }
-                background: Rectangle {
-                  color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.055)
-                  border.width: 1
-                  border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, presetPick.activeFocus ? 0.44 : 0.17)
-                }
-                delegate: ItemDelegate {
-                  required property var modelData
-                  required property int index
-                  width: presetPick.width
-                  height: root.rowH
-                  contentItem: Row {
-                    spacing: Style.space(4)
-                    SafeText {
-                      width: parent.width - Style.space(24)
-                      height: parent.height
-                      leftPadding: Style.space(7)
-                      verticalAlignment: Text.AlignVCenter
-                      text: modelData.label + " · " + modelData.description
-                      color: root.fg
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.body
-                      elide: Text.ElideRight
-                    }
-                    SafeText {
-                      width: Style.space(20); height: parent.height
-                      text: modelData.favourite ? "★" : "☆"
-                      color: root.accent
-                      verticalAlignment: Text.AlignVCenter
-                      MouseArea { anchors.fill: parent; onClicked: root.toggleFavourite(modelData.key) }
-                    }
-                  }
-                  highlighted: presetPick.highlightedIndex === index
-                  background: Rectangle {
-                    color: parent.highlighted ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18) : "transparent"
-                  }
-                }
-                popup: Popup {
-                  y: presetPick.height
-                  width: presetPick.width
-                  implicitHeight: contentItem.implicitHeight
-                  padding: 1
-                  contentItem: ListView {
-                    clip: true
-                    implicitHeight: Math.min(contentHeight, root.rowH * 7)
-                    model: presetPick.popup.visible ? presetPick.delegateModel : null
-                    currentIndex: presetPick.highlightedIndex
-                    ScrollIndicator.vertical: ScrollIndicator { }
-                  }
-                  background: Rectangle {
-                    color: root.menuSurface
-                    border.width: 1
-                    border.color: root.accent
-                  }
-                }
+                Eng { text: browser.visible ? "▴" : "▾"; anchors.right: parent.right; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter }
+                background: Rectangle { color: Qt.rgba(root.fg.r,root.fg.g,root.fg.b,.05); border.color: browser.visible || parent.activeFocus ? root.accent : Qt.rgba(root.fg.r,root.fg.g,root.fg.b,.17) }
               }
               Push {
                 id: presetSave
@@ -2256,6 +2200,15 @@ Panel {
               }
             }
 
+            PresetBrowser {
+              id: browser; objectName: "presetBrowser"; width: parent.width; visible: false
+              fg: root.fg; accent: root.accent; surface: root.menuSurface; family: root.fontFamily
+              presets: root.channelPresets; activeKey: root.livePresetMatch; saved: libraryPrefs.collections
+              onStore: function(data) { libraryPrefs.collections = data; libraryPrefs.sync() }
+              onSelected: function(key) { root.applyMicPreset(key); visible = false }
+              onStar: function(key) { root.toggleFavourite(key) }
+              onDismiss: visible = false
+            }
             Popup {
               id: presetMenu
               x: presetRack.width - width - root.inset
@@ -2270,15 +2223,6 @@ Panel {
                 id: menuColumn
                 width: parent.width
                 spacing: Style.space(4)
-                TextField {
-                  width: parent.width
-                  placeholderText: "Search presets"
-                  font.family: root.fontFamily; font.pixelSize: Style.font.body
-                  color: root.fg; placeholderTextColor: root.dim
-                  background: Rectangle { color: root.menuSurface; border.color: parent.activeFocus ? root.accent : root.eng }
-                  text: root.presetSearch
-                  onTextChanged: root.presetSearch = text
-                }
                 Push { width: parent.width; text: "Undo"; enabled: root.presetUndo.length > 0; onClicked: root.restorePresetHistory(root.presetUndo, root.presetRedo) }
                 Push { width: parent.width; text: "Redo"; enabled: root.presetRedo.length > 0; onClicked: root.restorePresetHistory(root.presetRedo, root.presetUndo) }
                 Push {

@@ -67,6 +67,28 @@ Saving over a built-in creates a personal override; **Restore** removes that
 override without deleting the factory preset. **Save new** captures the current
 rack as another named preset.
 
+### Preset groups (v1.5)
+
+Open the preset name. Hover or click a group on the left to browse its sounds
+on the right. Only selecting a sound changes the audio. Search across groups by
+name, artist reference or description. The star pins a favourite. **My presets**
+includes saved versions of factory sounds. **All** includes every available patch.
+
+- **Music** includes three original processing variations for each reference:
+  Travis Scott (wide, atmospheric and low ad-lib), Drake (gentle, doubled and
+  tape), Yeat (saturated, octave and metallic). These process your own voice;
+  they aren't sampled voices or artist-endorsed presets. Set the song key in
+  **Pitch**. These nine patches start in minor and preserve the selected root.
+- **Studio** includes Dry Booth and Velvet Radio alongside Studio Smooth.
+- **Fun** includes Pocket FM and Moon Mouse. **Utility** covers calls and dry input.
+
+Choose **+ Group**, name it and select sounds to include. Click **Save group**.
+Use **Edit group** to rename a custom group or change its membership. While
+editing, selecting a sound toggles membership rather than applying it. A sound can
+belong to multiple groups. Deleting a group never deletes its presets. Group names
+and preset keys live in `$XDG_CONFIG_HOME/mic-effects/groups.ini` (default
+`~/.config/mic-effects/groups.ini`), separate from the daemon's audio settings.
+
 ### Studio presets (48 kHz)
 
 **Studio Smooth** uses local RNNoise 0.2, a six-band speech EQ, soft-knee

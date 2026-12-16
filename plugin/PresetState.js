@@ -25,10 +25,13 @@ function filter(items, query) {
 }
 function favouritesFirst(items, favourites) {
   var keys = favourites || []
-  return items.slice().sort(function(a, b) {
-    var af = keys.indexOf(a.key) >= 0, bf = keys.indexOf(b.key) >= 0
-    return af === bf ? 0 : af ? -1 : 1
-  })
+  // QML's Array.sort can scramble equal items in larger banks.
+  var pinned = [], rest = []
+  for (var item of items) {
+    if (keys.indexOf(item.key) >= 0) pinned.push(item)
+    else rest.push(item)
+  }
+  return pinned.concat(rest)
 }
 function pushHistory(stack, settings) {
   var out = stack.slice()
