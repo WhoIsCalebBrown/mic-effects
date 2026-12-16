@@ -527,11 +527,14 @@ void PitchCorrector::init(int rate) {
   buf_.assign((size_t)(2 * base_) + 64, 0.f);
   // Half a second to walk back onto a period boundary: that is a hundredth of a
   // semitone of drift, and it only ever happens while nothing is being tuned.
+  fadeLength_ = std::max(1, (rate > 0 ? rate : 48000) / 250);  // 4 ms
   park_ = 1.f / std::max(1.f, 0.5f * (float)(rate > 0 ? rate : 48000));
   reset();
 }
 
 void PitchCorrector::reset() {
+  splicePeriod_ = nextPeriod_ = 0.f;
+  fadeLeft_ = 0;
   std::fill(buf_.begin(), buf_.end(), 0.f);
   w_ = 0;
   phase_ = 0;
@@ -540,17 +543,20 @@ void PitchCorrector::reset() {
 void PitchCorrector::process(float* x, int n, float period, float ratio) {
   if (buf_.empty()) return;
   const float L = (float)buf_.size();
-  const float P = std::clamp(period, 16.f, base_);
+  const float target = std::clamp(period, 16.f, base_);
+  if (!splicePeriod_) splicePeriod_ = target;
   const bool shifting = period > 0 && std::fabs(ratio - 1.f) > 1e-4f;
   // Reading the line more slowly than it is written drops the pitch: the delay
   // has to grow by a whole period every 1/(1-ratio) samples, and this phase
   // (0..1 of a period) is the count of how far through that it is.
-  const float d = shifting ? (1.f - ratio) / P : 0.f;
+  // Changing tap spacing in place jumps both read heads. Crossfade the
+  // two spacings at a shared phase instead of sweeping the delay (pitch bend).
+  // Finish any in-flight splice before accepting the latest tracker estimate.
   for (int i = 0; i < n; i++) {
     buf_[w_] = x[i];
     w_ = (w_ + 1) % buf_.size();
     if (shifting) {
-      phase_ += d;
+      phase_ += (1.f - ratio) / splicePeriod_;
       phase_ -= std::floor(phase_);
     } else if (phase_ > 0) {
       // Nothing to correct: drift onto a period boundary and stay there. At 0
@@ -568,8 +574,20 @@ void PitchCorrector::process(float* x, int n, float period, float ratio) {
       float fr = pos - i0;
       return mixf(buf_[i0], buf_[(i0 + 1) % buf_.size()], fr);
     };
-    float a = base_ + phase_ * P;
-    x[i] = (1.f - phase_) * tap(a) + phase_ * tap(a - P);
+    auto splice = [&](float spacing) {
+      const float a = base_ + phase_ * spacing;
+      return (1.f - phase_) * tap(a) + phase_ * tap(a - spacing);
+    };
+    if (!fadeLeft_ && target != splicePeriod_) {
+      nextPeriod_ = target;
+      fadeLeft_ = fadeLength_;
+    }
+    x[i] = splice(splicePeriod_);
+    if (fadeLeft_) {
+      const float t = 1.f - (float)fadeLeft_ / fadeLength_;
+      x[i] = mixf(x[i], splice(nextPeriod_), t * t * (3.f - 2.f * t));
+      if (!--fadeLeft_) splicePeriod_ = nextPeriod_;
+    }
   }
 }
 

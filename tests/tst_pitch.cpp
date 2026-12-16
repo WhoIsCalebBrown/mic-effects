@@ -4,6 +4,27 @@
 #include <iostream>
 
 int main() {
+  // A continuous low tone cannot produce a broadband step when the pitch
+  // tracker revises its period, even on an octave error mid-splice.
+  for (int block : {64, 256, 1024}) {
+    PitchCorrector lead;
+    lead.init(48000);
+    float samples[1024], prev = 0.f, maxStep = 0.f;
+    for (int start = 0; start < 24576; start += block) {
+      for (int i = 0; i < block; ++i)
+        samples[i] = .4f * std::sin(2.f * 3.14159265f * 150.f * (start + i) / 48000.f);
+      lead.process(samples, block, (start / 1024) % 2 ? 160.f : 320.f, 1.036f);
+      for (int i = 0; i < block; ++i) {
+        float v = samples[i];
+        if (start >= 2048) maxStep = std::max(maxStep, std::fabs(v - prev));
+        prev = v;
+      }
+    }
+    if (maxStep > .014f) {
+      std::cerr << "Pitch splice discontinuity: " << maxStep << " at block size " << block << "\n";
+      return EXIT_FAILURE;
+    }
+  }
   MicSettings defaults;
   if (defaults.naturalTune != 0.f || defaults.formantPreserve != 0.f) return EXIT_FAILURE;
   if (defaults.autoTuneHumanize != 0.f || defaults.harmony || defaults.harmonyMix != 0.2f ||

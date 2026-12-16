@@ -415,6 +415,8 @@ private:
   std::vector<float> buf_;
   size_t w_ = 0;
   float phase_ = 0;    // 0..1 of a period: how far the read point has drifted
+  float splicePeriod_ = 0, nextPeriod_ = 0;
+  int fadeLeft_ = 0, fadeLength_ = 1;
   float base_ = 0;     // the delay both heads sit behind
   float park_ = 0;     // per-sample drift back onto a period boundary when idle
 };
