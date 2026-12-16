@@ -153,6 +153,11 @@ struct MicSettings {
   float autoTuneAmount = 1.0f;         // how far towards the note: 0 = none, 1 = all the way
   float autoTuneHumanize = 0.f;        // retain up to 35 cents of natural pitch movement
   float autoTuneVibrato = 0.f;         // fraction of detected vibrato retained
+  int tuneMode = 0;                    // Legacy, Natural, Studio, Melodic, Trap, Hard Lock, Experimental
+  float tuneAttackMs = 0.f;            // 0 = legacy autoTuneSpeed mapping
+  float tuneReleaseMs = 0.f;           // 0 = legacy attack/release pairing
+  float tuneVibrato = 0.f;             // synthetic vibrato depth, semitones
+  float tuneThroatLength = 0.f;        // formant/throat shift, semitones
   bool harmony = false;               // add a scale-aware upper harmony voice
   float harmonyMix = 0.2f;
   float harmonyInterval1 = 0.f, harmonyInterval2 = 7.f; // semitones above the lead
@@ -192,6 +197,7 @@ struct MicSettings {
            spaceModRate == o.spaceModRate && spaceModDepth == o.spaceModDepth &&
            autoTune == o.autoTune && autoTuneSpeed == o.autoTuneSpeed && autoTuneAmount == o.autoTuneAmount &&
            autoTuneHumanize == o.autoTuneHumanize && autoTuneVibrato == o.autoTuneVibrato && harmony == o.harmony && harmonyMix == o.harmonyMix &&
+           tuneMode == o.tuneMode && tuneAttackMs == o.tuneAttackMs && tuneReleaseMs == o.tuneReleaseMs && tuneVibrato == o.tuneVibrato && tuneThroatLength == o.tuneThroatLength &&
            harmonyInterval1 == o.harmonyInterval1 && harmonyInterval2 == o.harmonyInterval2 && harmonyMix2 == o.harmonyMix2 &&
            autoTuneKey == o.autoTuneKey && autoTuneScale == o.autoTuneScale && autoTuneNotes == o.autoTuneNotes;
   }
@@ -510,6 +516,7 @@ public:
   // Peak levels of the last blocks, 0..1, for the panel's meter (any thread).
   float inLevel() const { return inLevel_.load(); }
   float outLevel() const { return outLevel_.load(); }
+  float targetNote() const { return targetNote_.load(); }
   float pitchHz() const { return pitchHz_.load(); }
   float pitchConfidence() const { return pitchConfidence_.load(); }
   float correctedPitchHz() const { return correctedPitchHz_.load(); }
@@ -576,6 +583,10 @@ private:
   // because that is the distance between the corrector's heads), how far towards
   // the note to travel and how long to take about it.
   float tuneRatio_ = 1, tunePeriod_ = 0, tuneAmount_ = 1, tuneTau_ = 0.01f;
+  float vibratoPhase_ = 0;
+  int octaveHold_ = 0;
+  std::atomic<float> targetNote_{0};
+  float tuneTargetHz_ = 0.f; // held target prevents scale-note chatter at boundaries
   bool tuneMask_[12] = { false };   // pitch classes the key and scale allow
   std::atomic<float> inLevel_{0}, outLevel_{0};
   std::atomic<float> pitchHz_{0}, pitchConfidence_{0}, correctedPitchHz_{0};

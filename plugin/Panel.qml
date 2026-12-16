@@ -605,6 +605,7 @@ Panel {
       // Explicit defaults prevent pitch settings from leaking between presets.
       autoTune: false, autoTuneSpeed: 0.5, autoTuneAmount: 1.0,
       autoTuneHumanize: 0, autoTuneVibrato: 0, naturalTune: 0, formantPreserve: 0,
+      tuneMode: 0, tuneAttackMs: 0, tuneReleaseMs: 0, tuneVibrato: 0, tuneThroatLength: 0,
       autoTuneScale: "chromatic", // Keep song key and latched notes across presets.
       pitch: 0, formant: 0, doubler: false, doublerMix: 0.35, harmony: false, harmonyMix: 0.2,
       harmonyInterval1: 0, harmonyInterval2: 7, harmonyMix2: 0, compMix: 1.0, pitchMix: 1.0,
@@ -1428,14 +1429,39 @@ Panel {
       Row {
         visible: !!root.m.autoTune && !!root.svc
         width: parent.width; spacing: Style.space(8)
-        SafeText { text: root.svc && root.svc.pitchConfidence > 0.2 ? "In " + root.pitchNote(root.svc.pitchHz) + "  →  " + root.pitchNote(root.svc.correctedPitchHz) : "Listening for a note"; color: root.fg; font.family: root.fontFamily; font.pixelSize: Style.font.caption; anchors.verticalCenter: parent.verticalCenter }
+        SafeText { text: root.svc && root.svc.pitchConfidence > 0.2 ? "In " + root.pitchNote(root.svc.pitchHz) + "  →  " + root.pitchNote(root.svc.mic.targetNote || 0) + "  →  " + root.pitchNote(root.svc.correctedPitchHz) : "Listening for a note"; color: root.fg; font.family: root.fontFamily; font.pixelSize: Style.font.caption; anchors.verticalCenter: parent.verticalCenter }
         SafeText { text: root.svc ? Math.round(root.svc.pitchConfidence * 100) + "%" : ""; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; anchors.verticalCenter: parent.verticalCenter }
+      }
+      Rectangle {
+        width: parent.width; height: Style.space(8); visible: !!root.m.autoTune
+        color: Qt.rgba(root.fg.r,root.fg.g,root.fg.b,.1)
+        readonly property real target: root.svc && root.svc.mic.targetNote || 0
+        readonly property real cents: target && root.svc.correctedPitchHz > 0 ? 1200*Math.log2(root.svc.correctedPitchHz/target) : 0
+        Rectangle { width: 1; height: parent.height; x: parent.width/2; color: root.dim }
+        Rectangle { width: Style.space(4); height: parent.height; visible: parent.target > 0
+          x: (parent.width-width)*Math.max(0,Math.min(1,.5+parent.cents/100)); color: root.accent }
+      }
+      Flow {
+        visible: !!root.m.autoTune; width: parent.width; spacing: Style.space(6)
+        Repeater {
+          model: [['Attack','tuneAttackMs',0,200],['Release','tuneReleaseMs',0,500],['LFO','tuneVibrato',0,1],['Throat','tuneThroatLength',-6,6]]
+          delegate: Knob {
+            required property var modelData
+            label: modelData[0]; inputMin: modelData[2]; inputMax: modelData[3]
+            value: (root.num(modelData[1],0)-inputMin)/(inputMax-inputMin)
+            defaultValue: -inputMin/(inputMax-inputMin)
+            inputDecimals: inputMax > 10 ? 0 : 2
+            readout: inputMax > 10 ? (live ? Math.round(live*inputMax)+'ms' : 'Auto') : (inputMin+live*(inputMax-inputMin)).toFixed(2)+' st'
+            onReleased: function(v) { root.set(modelData[1], inputMin+v*(inputMax-inputMin)) }
+          }
+        }
       }
       Row {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Style.space(4)
         visible: !!root.m.autoTune
         Knob {
+          visible: !root.m.tuneMode && !root.m.tuneAttackMs
           label: "Retune"; defaultValue: 0.5
           value: root.num("autoTuneSpeed", 0.5)
           readout: (root.retuneMs(live) >= 10 ? Math.round(root.retuneMs(live)) : root.retuneMs(live).toFixed(1)) + "ms"
@@ -1449,6 +1475,15 @@ Panel {
           value: root.num("autoTuneAmount", 1.0)
           readout: Math.round(live * 100) + "%"
           onReleased: function(v) { root.set("autoTuneAmount", v) }
+        }
+      }
+      Flow {
+        width: parent.width; spacing: Style.space(4); visible: !!root.m.autoTune
+        Repeater {
+          model: ["Classic", "Natural", "Studio", "Melodic", "Trap", "Hard Lock", "Experimental"]
+          delegate: Push { required property int index; required property var modelData; text: modelData
+            on: root.num("tuneMode", 0) === index; onClicked: root.svc.setSettings({tuneMode:index, tuneAttackMs:0, tuneReleaseMs:0,
+              tuneVibrato:index === 6 ? .45 : 0}) }
         }
       }
       Flow {
@@ -1529,6 +1564,12 @@ Panel {
             z: 2
             onPicked: root.toggleTuneNote(note)
           }
+        }
+      }
+      KeyDetect {
+        visible: !!root.m.autoTune
+        onKeyConfirmed: function(key, mode) {
+          root.svc.setSettings({autoTuneKey:key.replace('♯','#').toLowerCase(), autoTuneScale:mode, autoTuneNotes:[]})
         }
       }
       Row {

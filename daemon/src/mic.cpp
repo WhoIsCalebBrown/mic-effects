@@ -1006,13 +1006,17 @@ void MicProcessor::setSettings(const MicSettings& s) {
   auto pitchRuns = [](const MicSettings& m) {
     return (m.autoTune && m.autoTuneAmount > 0.f) || m.pitch != 0;
   };
-  auto formantRuns = [](const MicSettings& m) { return m.formant != m.pitch || (m.formantPreserve > 0.f && m.autoTune && m.autoTuneAmount > 0.f); };
+  auto formantRuns = [](const MicSettings& m) { return m.formant + m.tuneThroatLength != m.pitch || (m.formantPreserve > 0.f && m.autoTune && m.autoTuneAmount > 0.f); };
   const bool pitchRunChanged = pitchRuns(s) != pitchRuns(s_);
   const bool formantRunChanged = formantRuns(s) != formantRuns(s_);
   bool tailChanged = s.enabled != s_.enabled ||
                      s.voiceIsolation != s_.voiceIsolation || s.nrAlgorithm != s_.nrAlgorithm;
   // Starting or stopping a pitch stage must discard that stage's buffered
   // audio without erasing independent reverb and delay tails.
+  if (pitchRunChanged || s.autoTuneKey != s_.autoTuneKey || s.autoTuneScale != s_.autoTuneScale ||
+      s.autoTuneNotes != s_.autoTuneNotes || s.tuneMode != s_.tuneMode) {
+    tuneTargetHz_ = vibratoPhase_ = 0; octaveHold_ = 0; targetNote_.store(0);
+  }
   if (pitchRunChanged) {
     tracker_.reset();
     corrector_.reset();
@@ -1066,6 +1070,7 @@ void MicProcessor::reset() {
   harmonyCorrector2_.reset();
   doubler_.reset();
   tuneRatio_ = 1; tunePeriod_ = 0;
+  tuneTargetHz_ = vibratoPhase_ = 0.f; octaveHold_ = 0; targetNote_.store(0);
   pitchHz_.store(0.f, std::memory_order_relaxed);
   correctedPitchHz_.store(0.f, std::memory_order_relaxed);
   pitchConfidence_.store(0.f, std::memory_order_relaxed);
@@ -1122,7 +1127,7 @@ void MicProcessor::rebuild() {
   // formants still under a Pitch change already costs a shift of -pitch. The
   // Formant knob is an offset on top of that, which is why 0/0 is a bypass and
   // Pitch alone keeps the voice sounding like the same person.
-  formantRatio_ = semis(std::clamp(s_.formant, -12.f, 12.f) - std::clamp(s_.pitch, -12.f, 12.f));
+  formantRatio_ = semis(std::clamp(s_.formant + s_.tuneThroatLength, -12.f, 12.f) - std::clamp(s_.pitch, -12.f, 12.f));
 
   // 50/60 and their first harmonic only: a notch at 150 or 180 Hz would sit
   // right on a low speaking voice, and that is where hum has the least energy.
@@ -1160,6 +1165,10 @@ void MicProcessor::rebuild() {
     // would spend most of its travel in times too slow to hear apart, and cross
     // the whole musically interesting range in the last few percent.
     tuneTau_ = 0.20f * std::pow(0.01f, std::clamp(s_.autoTuneSpeed, 0.f, 1.f));
+    static constexpr float modeAttack[] = {0.f, 48.f, 23.f, 12.f, 4.f, 1.f, 2.f};
+    const int mode = std::clamp(s_.tuneMode, 0, 6);
+    if (mode && s_.tuneAttackMs <= 0.f) tuneTau_ = modeAttack[mode] * 0.001f;
+    if (s_.tuneAttackMs > 0.f) tuneTau_ = s_.tuneAttackMs * 0.001f;
     for (int i = 0; i < 12; i++) tuneMask_[i] = false;
     if (!s_.autoTuneNotes.empty()) {
       for (const std::string& note : s_.autoTuneNotes) tuneMask_[keyIndex(note)] = true;
@@ -1419,15 +1428,27 @@ void MicProcessor::process(float* x, int n) {
         if (wantPitch || wantFormant || wantDoubler || wantHarmony) captureDry();
         if (wantPitch || wantDoubler || wantHarmony) {
           tracker_.push(x, n);
-          const float p = tracker_.period();
+          float p = tracker_.period();
+          const int mode = std::clamp(s_.tuneMode, 0, 6);
+          // Suppress brief octave flips, but accept sustained octave jumps.
+          if (mode && p > 0 && tunePeriod_ > 0 && std::fabs(std::fabs(std::log2(p/tunePeriod_))-1.f) < .09f) {
+            octaveHold_ += n;
+            if (octaveHold_ < rate_ / 25) p = tunePeriod_;
+            else tunePeriod_ = p;
+          } else octaveHold_ = 0;
+          const float confidence = tracker_.confidence();
+          const bool voiced = p > 0 && (!mode || confidence >= (mode <= 3 ? .34f : .21f));
           pitchConfidence_.store(tracker_.confidence(), std::memory_order_relaxed);
           pitchHz_.store(p > 0.f ? (float)rate_ / p : 0.f, std::memory_order_relaxed);
           // Smooth the period rather than take it raw: it is the distance between
           // the corrector's two heads, and stepping that in the middle of a note is
           // audible even when the pitch it reports is right.
-          if (p > 0) tunePeriod_ = tunePeriod_ > 0 ? mixf(tunePeriod_, p, 0.35f) : p;
+          if (voiced) {
+            const float follow = mode ? 1.f - std::exp(-n / (rate_ * (.01f + .03f * (1.f-confidence)))) : .35f;
+            tunePeriod_ = tunePeriod_ > 0 ? mixf(tunePeriod_, p, follow) : p;
+          }
           float want = 1.f;
-          if (wantTune && p > 0 && tunePeriod_ > 0) {
+          if (wantTune && voiced && tunePeriod_ > 0) {
             const float f = (float)rate_ / tunePeriod_;
             // ^amount travels that fraction of the distance to the note; the clamp is
             // the seatbelt for the octave error the detector will make eventually.
@@ -1435,17 +1456,37 @@ void MicProcessor::process(float* x, int n) {
             // up to half an octave to reach the nearest copy of that pitch
             // class. Keep the octave-error seatbelt while allowing that full
             // musically necessary range.
-            const float snapped = snapHz(f);
+            float snapped = snapHz(f);
+            if (mode && tuneTargetHz_ > 0.f) {
+              const float previous = std::fabs(1200.f * std::log2(f / tuneTargetHz_));
+              const float nearest = std::fabs(1200.f * std::log2(f / snapped));
+              if (previous < nearest + (mode <= 3 ? 24.f : 9.f)) snapped = tuneTargetHz_;
+            }
+            tuneTargetHz_ = snapped;
             const float deviation = std::log2(f / snapped);
             const float retained = std::clamp(s_.autoTuneVibrato + 0.35f * s_.autoTuneHumanize, 0.f, 0.9f);
             const float natural = std::clamp(s_.naturalTune, 0.f, 1.f) * (1.f - std::clamp(tracker_.confidence(), 0.f, 1.f));
-            const float target = snapped * std::exp2(deviation * std::max(retained, natural));
+            const float softness = mode == 1 ? .32f : mode == 2 ? .11f : 0.f;
+            const float target = snapped * std::exp2(deviation * std::max({retained, natural, softness}));
             want = std::clamp(std::pow(target / f, tuneAmount_), semis(-6.f), semis(6.f));
           }
           // Glide once per block, so the correction slides into the note — and back
           // to 1 through an unvoiced consonant — instead of stepping.
           const float glide = std::clamp(s_.naturalTune, 0.f, 1.f) * std::clamp(tracker_.confidence(), 0.f, 1.f);
-          const float tau = tuneTau_ * (1.f + 3.f * glide);
+          float tau = tuneTau_ * (1.f + 3.f * glide);
+          if (wantTune && std::fabs(want - 1) < std::fabs(tuneRatio_ - 1)) {
+            if (s_.tuneReleaseMs > 0.f) tau = s_.tuneReleaseMs * 0.001f;
+            else if (s_.tuneMode > 0) {
+              static constexpr float modeRelease[] = {0.f, 100.f, 65.f, 35.f, 18.f, 8.f, 12.f};
+              tau = modeRelease[std::clamp(s_.tuneMode, 0, 6)] * 0.001f;
+            }
+          }
+          if (!wantTune || !voiced) tuneTargetHz_ = 0.f;
+          targetNote_.store(tuneTargetHz_,std::memory_order_relaxed);
+          vibratoPhase_ += 5.5f * n / rate_;
+          vibratoPhase_ -= std::floor(vibratoPhase_);
+          if (wantTune && voiced && s_.tuneVibrato > 0.f)
+            want *= semis(s_.tuneVibrato * std::sin(2.f * kPi * vibratoPhase_));
           const float c = 1.f - std::exp(-(float)n / std::max(1.f, tau * rate_));
           if (wantTune) tuneRatio_ += c * (want - tuneRatio_);
           else tuneRatio_ = 1.f;

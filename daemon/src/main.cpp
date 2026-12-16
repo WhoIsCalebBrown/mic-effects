@@ -132,6 +132,8 @@ json settingsToJson(const MicSettings& s) {
           {"spaceLowCut", s.spaceLowCut}, {"spaceModRate", s.spaceModRate}, {"spaceModDepth", s.spaceModDepth},
           {"autoTune", s.autoTune}, {"autoTuneSpeed", s.autoTuneSpeed}, {"autoTuneAmount", s.autoTuneAmount},
           {"autoTuneHumanize", s.autoTuneHumanize}, {"autoTuneVibrato", s.autoTuneVibrato},
+          {"tuneMode", s.tuneMode}, {"tuneAttackMs", s.tuneAttackMs}, {"tuneReleaseMs", s.tuneReleaseMs},
+          {"tuneVibrato", s.tuneVibrato}, {"tuneThroatLength", s.tuneThroatLength},
           {"harmony", s.harmony}, {"harmonyMix", s.harmonyMix},
           {"harmonyInterval1", s.harmonyInterval1}, {"harmonyInterval2", s.harmonyInterval2},
           {"harmonyMix2", s.harmonyMix2},
@@ -246,6 +248,9 @@ void settingsFromJson(const json& value, MicSettings& s) {
   if (!hadModDepth && value.contains("spaceMod")) s.spaceModDepth = s.spaceMod;
   boolean("autoTune", s.autoTune); unit("autoTuneSpeed", s.autoTuneSpeed); unit("autoTuneAmount", s.autoTuneAmount);
   unit("autoTuneHumanize", s.autoTuneHumanize); unit("autoTuneVibrato", s.autoTuneVibrato);
+  if (value.contains("tuneMode") && value["tuneMode"].is_number_integer()) s.tuneMode = std::clamp(value["tuneMode"].get<int>(), 0, 6);
+  bounded("tuneAttackMs", s.tuneAttackMs, 0.f, 200.f); bounded("tuneReleaseMs", s.tuneReleaseMs, 0.f, 500.f);
+  unit("tuneVibrato", s.tuneVibrato); bounded("tuneThroatLength", s.tuneThroatLength, -6.f, 6.f);
   boolean("harmony", s.harmony); unit("harmonyMix", s.harmonyMix);
   bounded("harmonyInterval1", s.harmonyInterval1, 0.f, 12.f); bounded("harmonyInterval2", s.harmonyInterval2, 0.f, 12.f);
   unit("harmonyMix2", s.harmonyMix2);
@@ -561,7 +566,7 @@ class Daemon {
                 {"guitarixEnabled", config_.guitarixEnabled}, {"guitarixGain", config_.guitarixGain},
                 {"micChannel", config_.micChannel}, {"guitarixAvailable", guitarixAvailable_},
                 {"inLevel", audio_.inLevel()}, {"outLevel", audio_.outLevel()}, {"rate", audio_.rate()},
-                {"pitchHz", audio_.pitchHz()}, {"correctedPitchHz", audio_.correctedPitchHz()},
+                {"targetNote", audio_.targetNote()}, {"pitchHz", audio_.pitchHz()}, {"correctedPitchHz", audio_.correctedPitchHz()},
                 {"pitchConfidence", audio_.pitchConfidence()},
                 {"momentaryDbfs", audio_.momentaryDbfs()}, {"clipping", audio_.clipping()},
                 {"momentaryLufs", audio_.metrics().momentaryLufs()}, {"preSpectrum", preSpectrum}, {"postSpectrum", postSpectrum},
