@@ -13,6 +13,26 @@ lab = importlib.util.module_from_spec(importlib.util.spec_from_loader('mic_lab',
 loader.exec_module(lab)
 
 class LabTests(unittest.TestCase):
+    def test_analyze_requires_six_usable_recordings(self):
+        import json, subprocess, sys
+        with tempfile.TemporaryDirectory() as folder:
+            def run(action):
+                return subprocess.run([sys.executable, lab.__file__, action, folder], capture_output=True, text=True)
+            empty = run('recommend')
+            self.assertNotEqual(empty.returncode, 0)
+            self.assertIn('0/6', empty.stderr)
+            self.assertIn('Room noise', empty.stderr)
+            self.assertNotIn('Errno', empty.stderr)
+            for stem in ('room-noise','quiet-voice','normal-voice','loud-voice','keyboard','sibilance'):
+                (pathlib.Path(folder)/(stem+'.raw')).write_bytes(struct.pack('<f', .02) * 144000)
+            normal = pathlib.Path(folder)/'normal-voice.raw'
+            good = normal.read_bytes()
+            normal.write_bytes(b'bad')
+            self.assertIn('Normal voice', run('recommend').stderr)
+            self.assertEqual(len(json.loads(run('inventory').stdout)['ready']), 5)
+            normal.write_bytes(good)
+            self.assertIn('compressorRatio', json.loads(run('recommend').stdout))
+
     def test_isolate_band(self):
         tone = lambda frequency: [0.1*math.sin(i*2*math.pi*frequency/48000) for i in range(48000)]
         selected = lab.isolate(tone(5000), 5000, 1200)
@@ -71,5 +91,33 @@ class LabTests(unittest.TestCase):
             lab.write_wav(path, [0.0, 0.5, -0.5], 48000)
             with wave.open(str(path), 'rb') as w:
                 self.assertEqual((w.getnchannels(), w.getframerate(), w.getsampwidth(), w.getnframes()), (1, 48000, 2, 3))
+
+    def test_calibration_validity_reports_silence_and_clipping(self):
+        good = [0.05 * math.sin(i * .2) for i in range(144000)]
+        self.assertTrue(lab.validate_take(good, 48000)['valid'])
+        self.assertIn('quiet', lab.validate_take([0.0] * 144000, 48000)['reason'].lower())
+        self.assertIn('clipped', lab.validate_take([1.0] * 144000, 48000)['reason'].lower())
+
+    def test_quiet_room_and_missing_signal(self):
+        self.assertTrue(lab.validate_take([.0003]*144000, room=True)['valid'])
+        self.assertFalse(lab.validate_take([0.]*144000, room=True)['valid'])
+
+    def test_noise_residual_uses_only_selected_nr(self):
+        settings = lab.nr_settings(dict(studioMode=True, voiceIsolation=True, autoTune=True,
+                                        keySuppression=True, keyStrength=.7, limiter=True))
+        self.assertEqual(settings['nrAlgorithm'], 'rnnoise')
+        self.assertEqual(settings['keyStrength'], .7)
+        self.assertNotIn('autoTune', settings)
+        self.assertNotIn('limiter', settings)
+        with self.assertRaises(ValueError):
+            lab.nr_settings(dict(voiceIsolation=True, nrAlgorithm='off'))
+
+    def test_noise_residual_subtracts_delay_aligned_nr_only_signal(self):
+        dry = [0.1 * math.sin(i * .17) for i in range(512)]
+        with self.assertRaises(ValueError):
+            lab.noise_residual(dry, dry[:-7])
+        residual = lab.noise_residual(dry, dry)
+        self.assertEqual(len(residual), len(dry))
+        self.assertLess(sum(x*x for x in residual), 1e-8)
 
 if __name__ == '__main__': unittest.main()

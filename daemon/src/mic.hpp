@@ -5,6 +5,7 @@
 #include "safety.hpp"
 #include "metrics.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <string>
 #include <vector>
@@ -47,7 +48,7 @@ struct EqBand {
 // are one stage: formant is defined as an offset from pitch, so splitting them
 // would let the chain express a formant shift that compensates for a pitch
 // change that has not happened yet.
-enum MicStage { StHpf, StHum, StNr, StGate, StComp, StDeEss, StEq, StPitch, StFx, StVerb, StLimit, StCount };
+enum MicStage { StHpf, StHum, StNr, StGate, StComp, StDeEss, StEq, StPitch, StFx, StVerb, StEnhance, StLimit, StCount };
 
 struct MicSettings {
   bool studioMode = false;
@@ -75,6 +76,7 @@ struct MicSettings {
   bool speechAssist = false;
   bool keySuppression = false;
   bool floorAdapt = false;
+  float speechStrength = 0.5f, keyStrength = 0.5f, floorStrength = 0.5f;
   // A fast peak limiter which can also add clean level before its ceiling.
   // The three controls are normalized for the panel: +0..18 dB boost,
   // -12..0 dBFS ceiling, and 20..300 ms gain-reduction release.
@@ -83,6 +85,9 @@ struct MicSettings {
   float limiterCeiling = 11.f / 12.f;
   float limiterRelease = 3.f / 14.f;
   bool truePeak = false;             // short FIR intersample safety estimate
+  bool lookaheadLimiter = false;     // oversampled detector with fixed lookahead
+  bool loudnessTarget = false;       // gated K-weighted level target before limiter
+  float loudnessTargetLufs = 0.5f;   // normalized -30 .. -12 LUFS
   bool feedbackGuard = true;         // local monitor only
   float volume = 0.5f;                 // 0..1 mapped to -18..+18 dB (0.5 = 0 dB); always applied
   // Bands run in the order given. Eight is the cap: past that the popup cannot
@@ -102,12 +107,15 @@ struct MicSettings {
   bool enhanceExciter = false, enhanceRoomTail = false;
   float enhanceDynamicEqAmount = 0.5f, enhanceDePlosiveAmount = 0.5f, enhanceDeClickAmount = 0.5f;
   float enhanceExciterAmount = 0.35f, enhanceRoomTailAmount = 0.4f;
+  EnhanceConfig enhanceConfig;
   // Pitch and formant are separate on purpose. Moving them together is what a
   // plain resampler does and what "chipmunk" was; moving them apart is what
   // makes a voice bigger or smaller without moving the note, and a note move
   // that still sounds like the same throat.
   float pitch = 0;                     // semitones, -12..+12
   float formant = 0;                   // semitones, -12..+12
+  float naturalTune = 0.f;             // confidence-sensitive glide, 0 = legacy
+  float formantPreserve = 0.f;         // preserve original envelope during pitch shifts
   bool doubler = false;                // parallel corrected/delayed vocal aux
   float doublerMix = 0.35f;
   // These are genuine send returns, not alternate reverb modes.  A short
@@ -147,6 +155,8 @@ struct MicSettings {
   float autoTuneVibrato = 0.f;         // fraction of detected vibrato retained
   bool harmony = false;               // add a scale-aware upper harmony voice
   float harmonyMix = 0.2f;
+  float harmonyInterval1 = 0.f, harmonyInterval2 = 7.f; // semitones above the lead
+  float harmonyMix2 = 0.f;
   std::string autoTuneKey = "c";       // root the scale is built on, one of keyNames()
   std::string autoTuneScale = "chromatic";  // which notes are allowed, one of scaleNames()
   // Optional absolute pitch classes. A non-empty set overrides key + scale,
@@ -161,16 +171,17 @@ struct MicSettings {
            autoLevelThreshold == o.autoLevelThreshold && glueComp == o.glueComp && glueCompIntensity == o.glueCompIntensity &&
            compRatio == o.compRatio && compAttack == o.compAttack && compRelease == o.compRelease && compKnee == o.compKnee && compAutoMakeup == o.compAutoMakeup && compMakeupDb == o.compMakeupDb && compPeak == o.compPeak &&
            deEsser == o.deEsser && deEsserIntensity == o.deEsserIntensity && deEsserCenter == o.deEsserCenter && deEsserBandwidth == o.deEsserBandwidth && deEsserSensitivity == o.deEsserSensitivity &&
-           highPass == o.highPass && humFilter == o.humFilter && speechAssist == o.speechAssist && keySuppression == o.keySuppression && floorAdapt == o.floorAdapt && limiter == o.limiter &&
+           highPass == o.highPass && humFilter == o.humFilter && speechAssist == o.speechAssist && keySuppression == o.keySuppression && floorAdapt == o.floorAdapt && speechStrength == o.speechStrength && keyStrength == o.keyStrength && floorStrength == o.floorStrength && limiter == o.limiter &&
            limiterBoost == o.limiterBoost && limiterCeiling == o.limiterCeiling &&
            limiterRelease == o.limiterRelease && truePeak == o.truePeak && feedbackGuard == o.feedbackGuard && volume == o.volume &&
+           lookaheadLimiter == o.lookaheadLimiter && loudnessTarget == o.loudnessTarget && loudnessTargetLufs == o.loudnessTargetLufs &&
            eq == o.eq && chain == o.chain && voice == o.voice && space == o.space &&
            tape == o.tape && ringMod == o.ringMod && megaphone == o.megaphone && vocoder == o.vocoder &&
            tapeMix == o.tapeMix && ringModMix == o.ringModMix && megaphoneMix == o.megaphoneMix && vocoderMix == o.vocoderMix &&
            enhance == o.enhance && enhanceAmount == o.enhanceAmount &&
            enhanceDynamicEq == o.enhanceDynamicEq && enhanceDePlosive == o.enhanceDePlosive && enhanceDeClick == o.enhanceDeClick && enhanceExciter == o.enhanceExciter && enhanceRoomTail == o.enhanceRoomTail &&
-           enhanceDynamicEqAmount == o.enhanceDynamicEqAmount && enhanceDePlosiveAmount == o.enhanceDePlosiveAmount && enhanceDeClickAmount == o.enhanceDeClickAmount && enhanceExciterAmount == o.enhanceExciterAmount && enhanceRoomTailAmount == o.enhanceRoomTailAmount &&
-           pitch == o.pitch && formant == o.formant && doubler == o.doubler && doublerMix == o.doublerMix &&
+           enhanceDynamicEqAmount == o.enhanceDynamicEqAmount && enhanceDePlosiveAmount == o.enhanceDePlosiveAmount && enhanceDeClickAmount == o.enhanceDeClickAmount && enhanceExciterAmount == o.enhanceExciterAmount && enhanceRoomTailAmount == o.enhanceRoomTailAmount && enhanceConfig == o.enhanceConfig &&
+           pitch == o.pitch && formant == o.formant && naturalTune == o.naturalTune && formantPreserve == o.formantPreserve && doubler == o.doubler && doublerMix == o.doublerMix &&
            slapDelay == o.slapDelay && longDelay == o.longDelay && slapDelayMix == o.slapDelayMix &&
            slapDelayTime == o.slapDelayTime && longDelayMix == o.longDelayMix && longDelayTime == o.longDelayTime &&
            longDelayFeedback == o.longDelayFeedback && longDelayTone == o.longDelayTone &&
@@ -181,6 +192,7 @@ struct MicSettings {
            spaceModRate == o.spaceModRate && spaceModDepth == o.spaceModDepth &&
            autoTune == o.autoTune && autoTuneSpeed == o.autoTuneSpeed && autoTuneAmount == o.autoTuneAmount &&
            autoTuneHumanize == o.autoTuneHumanize && autoTuneVibrato == o.autoTuneVibrato && harmony == o.harmony && harmonyMix == o.harmonyMix &&
+           harmonyInterval1 == o.harmonyInterval1 && harmonyInterval2 == o.harmonyInterval2 && harmonyMix2 == o.harmonyMix2 &&
            autoTuneKey == o.autoTuneKey && autoTuneScale == o.autoTuneScale && autoTuneNotes == o.autoTuneNotes;
   }
   bool operator!=(const MicSettings& o) const { return !(*this == o); }
@@ -191,6 +203,53 @@ struct MicSettings {
   static const std::vector<std::string>& spaceNames();
   static const std::vector<std::string>& keyNames();     // "c", "c#", ... "b"
   static const std::vector<std::string>& scaleNames();   // chromatic first: it needs no key at all
+};
+
+// Polyphase windowed-sinc interpolation over a centered 24-tap history.
+// The 5 ms delay lets the detector see all four phases before playout.
+class LookaheadLimiter {
+  static constexpr int taps = 24, capacity = 1024;
+  std::array<float,capacity> ring_{};
+  float coefficients_[3][taps]{};
+  int delay_ = 240, pos_ = 0, hold_ = 0;
+  float ceiling_ = 1, gain_ = 1, release_ = 0;
+public:
+  LookaheadLimiter() {
+    constexpr double pi = 3.141592653589793;
+    for (int p=0; p<3; ++p) {
+      double sum = 0;
+      for (int k=0; k<taps; ++k) {
+        double t = k - (taps/2-1) - .25*(p+1);
+        double w = .42 + .5*std::cos(2*pi*t/taps) + .08*std::cos(4*pi*t/taps);
+        sum += coefficients_[p][k] = float(w*std::sin(pi*t)/(pi*t));
+      }
+      for (float& c : coefficients_[p]) c /= float(sum);
+    }
+  }
+  void configure(int rate, float ceiling) {
+    delay_ = std::clamp(rate/200, taps, capacity-1);
+    release_ = 1.f - std::exp(-1.f/(.05f*std::max(rate,1)));
+    ceiling_ = std::clamp(ceiling,.01f,1.f);
+  }
+  int latency() const { return delay_; }
+  void reset() { ring_.fill(0); pos_=hold_=0; gain_=1; }
+  void process(float* x, int n) {
+    for (int i=0; i<n; ++i) {
+      ring_[pos_] = std::isfinite(x[i]) ? x[i] : 0.f;
+      float peak = std::fabs(ring_[pos_]);
+      for (const auto& phase : coefficients_) {
+        float v = 0;
+        for (int k=0;k<taps;++k) v += phase[k]*ring_[(pos_+capacity-k)%capacity];
+        peak = std::max(peak,std::fabs(v));
+      }
+      float target = peak > ceiling_ ? ceiling_/peak : 1.f;
+      if (target <= gain_) { gain_=target; hold_=delay_; }
+      else if (hold_ > 0) --hold_;
+      else gain_ += release_*(target-gain_);
+      x[i] = std::clamp(ring_[(pos_+capacity-delay_)%capacity]*gain_, -ceiling_, ceiling_);
+      pos_=(pos_+1)%capacity;
+    }
+  }
 };
 
 // ---------------------------------------------------------------------------
@@ -215,6 +274,34 @@ struct Biquad {
   void notch(float rate, float f, float q);
   void lowShelf(float rate, float f, float gainDb);
   void highShelf(float rate, float f, float gainDb);
+};
+
+// Gated, K-weighted adaptive gain. Short (400 ms) and long (3 s) energy
+// estimates share a -70 LUFS absolute gate; gain is bounded to +/-12 dB.
+class LoudnessTarget {
+public:
+  void configure(int rate, float target) {
+    rate_=std::clamp(rate,8000,192000); target_=std::clamp(target,-30.f,-12.f);
+    shelf_.highShelf((float)rate_,1500.f,4.f); hp_.highPass((float)rate_,38.f);
+  }
+  void reset() { shelf_.reset(); hp_.reset(); energy_=longEnergy_=0; gain_=1; }
+  void process(float* x,int n,bool enabled) {
+    if (!enabled) return;
+    const float a=1.f-std::exp(-1.f/(rate_*.4f));
+    const float slow=1.f-std::exp(-1.f/(rate_*3.f));
+    const float smooth=1.f-std::exp(-1.f/(rate_*.8f));
+    for(int i=0;i<n;i++) {
+      float k=hp_.run(shelf_.run(x[i])); energy_ += a*(k*k-energy_); longEnergy_ += slow*(k*k-longEnergy_);
+      float measured=std::max(energy_,longEnergy_);
+      float db=-.691f+10.f*std::log10(std::max(measured,1e-12f));
+      float wanted=1.f;
+      if(db>-70.f) wanted=std::pow(10.f,std::clamp(target_-db,-12.f,12.f)/20.f);
+      gain_ += (wanted-gain_)*(wanted<gain_ ? .02f : smooth);
+      x[i] *= gain_;
+    }
+  }
+private:
+  int rate_=48000; float target_=-21.f,energy_=0,longEnergy_=0,gain_=1; Biquad shelf_,hp_;
 };
 
 // Spectral noise suppression: 2048-point FFT, 75% overlap, per-bin noise floor
@@ -435,6 +522,8 @@ private:
 
   MicSettings s_;
   InterSampleGuard truePeakGuard_;
+  LookaheadLimiter lookaheadLimiter_;
+  LoudnessTarget loudnessTarget_;
   int rate_ = 48000;
   bool dirty_ = true;
   bool inited_ = false;   // the buffers below are sized for rate_
@@ -456,6 +545,7 @@ private:
   PitchTracker tracker_;
   PitchCorrector corrector_;
   PitchCorrector harmonyCorrector_;
+  PitchCorrector harmonyCorrector2_;
   Doubler doubler_;
   Space space_;
   VocalDelay delay_;

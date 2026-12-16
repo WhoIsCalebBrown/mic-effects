@@ -101,7 +101,18 @@ def validate_settings(value):
     unknown = set(value) - SETTING_KEYS
     if unknown: raise ValueError("unknown setting: " + sorted(unknown)[0])
     for key, item in value.items():
-        if key in {"enabled", "studioMode", "voiceIsolation", "noiseGate", "autoLevel", "compAutoMakeup", "compPeak", "glueComp", "deEsser", "highPass", "humFilter", "speechAssist", "keySuppression", "floorAdapt", "limiter", "truePeak", "feedbackGuard", "tape", "ringMod", "megaphone", "vocoder", "enhance", "enhanceDynamicEq", "enhanceDePlosive", "enhanceDeClick", "enhanceExciter", "enhanceRoomTail", "doubler", "slapDelay", "longDelay", "autoTune", "harmony"} and not isinstance(item, bool): raise ValueError("setting must be boolean: " + key)
+        if key in {"enabled", "studioMode", "voiceIsolation", "noiseGate", "autoLevel", "compAutoMakeup", "compPeak", "glueComp", "deEsser", "highPass", "humFilter", "speechAssist", "keySuppression", "floorAdapt", "limiter", "truePeak", "lookaheadLimiter", "loudnessTarget", "feedbackGuard", "tape", "ringMod", "megaphone", "vocoder", "enhance", "enhanceDynamicEq", "enhanceDePlosive", "enhanceDeClick", "enhanceExciter", "enhanceRoomTail", "doubler", "slapDelay", "longDelay", "autoTune", "harmony"} and not isinstance(item, bool): raise ValueError("setting must be boolean: " + key)
+    if "enhanceBands" in value:
+        bands = value["enhanceBands"]
+        fields = {"comp", "eqOn", "eqRange", "eqThreshold", "eqCenter"}
+        if not isinstance(bands, dict) or set(bands) - fields:
+            raise ValueError("invalid Enhance bands")
+        for key, values in bands.items():
+            if not isinstance(values, list) or len(values) != (3 if key == "comp" else 2):
+                raise ValueError("invalid band count: " + key)
+            allowed = (bool,) if key == "eqOn" else (int, float)
+            if any(type(item) not in allowed for item in values):
+                raise ValueError("invalid band value: " + key)
     if "eq" in value:
         eq = value["eq"]
         if not isinstance(eq, list) or len(eq) > 8: raise ValueError("EQ must contain at most 8 bands")

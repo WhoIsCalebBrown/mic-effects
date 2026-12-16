@@ -5,8 +5,45 @@
 
 int main() {
   MicSettings defaults;
-  if (defaults.autoTuneHumanize != 0.f || defaults.harmony || defaults.harmonyMix != 0.2f) {
+  if (defaults.naturalTune != 0.f || defaults.formantPreserve != 0.f) return EXIT_FAILURE;
+  if (defaults.autoTuneHumanize != 0.f || defaults.harmony || defaults.harmonyMix != 0.2f ||
+      defaults.harmonyInterval1 != 0.f || defaults.harmonyInterval2 != 7.f ||
+      defaults.harmonyMix2 != 0.f) {
     std::cerr << "pitch extensions should default to no additional sound\n";
+    return EXIT_FAILURE;
+  }
+  MicSettings harmony;
+  harmony.harmonyInterval1 = 3.f;
+  harmony.harmonyInterval2 = 8.f;
+  harmony.harmonyMix = .25f;
+  harmony.harmonyMix2 = .5f;
+  MicSettings copy = harmony;
+  if (!(harmony == copy)) return EXIT_FAILURE;
+  copy.naturalTune = .4f;
+  if (harmony == copy) return EXIT_FAILURE;
+  copy = harmony;
+  copy.formantPreserve = .6f;
+  if (harmony == copy) return EXIT_FAILURE;
+  copy = harmony;
+  copy.harmonyInterval2 = 9.f;
+  if (harmony == copy) return EXIT_FAILURE;
+  PitchCorrector voice1, voice2;
+  voice1.init(48000); voice2.init(48000);
+  float h1[8192], h2[8192];
+  for (int i = 0; i < 8192; ++i) h1[i] = h2[i] = 0.2f * std::sin(2.f * 3.14159265f * 220.f * i / 48000.f);
+  voice1.process(h1, 8192, 48000.f / 220.f, std::pow(2.f, harmony.harmonyInterval1 / 12.f));
+  voice2.process(h2, 8192, 48000.f / 220.f, std::pow(2.f, harmony.harmonyInterval2 / 12.f));
+  auto energyNear = [](const float* x, float hz) {
+    double re = 0, im = 0;
+    for (int i = 4096; i < 8192; ++i) {
+      const double a = 2.0 * 3.141592653589793 * hz * i / 48000.0;
+      re += x[i] * std::cos(a); im -= x[i] * std::sin(a);
+    }
+    return re * re + im * im;
+  };
+  if (energyNear(h1, 220.f * std::pow(2.f, 3.f / 12.f)) < energyNear(h1, 220.f) ||
+      energyNear(h2, 220.f * std::pow(2.f, 8.f / 12.f)) < energyNear(h2, 220.f)) {
+    std::cerr << "independent harmony intervals should produce their requested pitches\n";
     return EXIT_FAILURE;
   }
   PitchTracker tracker;
@@ -47,6 +84,28 @@ int main() {
   const float shiftedHz = crossings * 48000.f / 2048.f;
   if (!std::isfinite(peak) || peak < 0.05f || shiftedHz < 245.f || shiftedHz > 305.f) {
     std::cerr << "corrector should produce the requested finite pitch shift\n";
+    return EXIT_FAILURE;
+  }
+
+  // A checked but silent pair of harmony sends must stay silent in the full
+  // processor; it must never fall back to the legacy first-voice level.
+  MicSettings noHarmony;
+  noHarmony.highPass = false;
+  noHarmony.volume = 0.5f;
+  MicProcessor plain, silentHarmony;
+  plain.setRate(48000); silentHarmony.setRate(48000);
+  noHarmony.harmony = false;
+  plain.setSettings(noHarmony);
+  noHarmony.harmony = true;
+  noHarmony.harmonyMix = noHarmony.harmonyMix2 = 0.f;
+  silentHarmony.setSettings(noHarmony);
+  float a[4096], b[4096];
+  for (int i = 0; i < 4096; ++i) a[i] = b[i] = .15f * std::sin(2.f * 3.14159265f * 220.f * i / 48000.f);
+  plain.process(a, 4096); silentHarmony.process(b, 4096);
+  float difference = 0.f;
+  for (int i = 0; i < 4096; ++i) difference = std::max(difference, std::fabs(a[i] - b[i]));
+  if (difference > 1e-6f) {
+    std::cerr << "zero harmony sends should not activate legacy harmony\n";
     return EXIT_FAILURE;
   }
   return EXIT_SUCCESS;
