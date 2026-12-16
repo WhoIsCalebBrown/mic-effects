@@ -109,6 +109,7 @@ Panel {
   }
   property bool routingExpanded: false
   property bool advancedView: true
+  property bool performanceExpanded: false
   readonly property bool neuralActive: root.stageOn("nr") && !root.svc.mic.processingFallback && (root.m.nrAlgorithm === "rnnoise" || (root.m.studioMode && root.m.nrAlgorithm !== "classic"))
   function nrSuppressionPercent(value) { return NoiseReduction.suppressionPercent(value) }
   readonly property var nrAlgorithms: [
@@ -479,6 +480,7 @@ Panel {
     fileName: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/mic-effects/groups.ini"
     category: "Library"
     property string collections: "[]"
+    property string slotData: ""
     property bool lockSong: false
     property bool levelMatch: false
     property var recent: []
@@ -592,7 +594,8 @@ Panel {
   }
   function micPresetBase() {
     return {
-      studioMode: false, voiceIsolation: false, voiceIsolationIntensity: 0.6,
+      studioMode: false, profileCpu: false,
+      voiceIsolation: false, voiceIsolationIntensity: 0.6,
       noiseGate: false, noiseGateIntensity: 0.55,
       autoLevel: false, autoLevelIntensity: 0.6, autoLevelRatio: 0.6, autoLevelThreshold: 0.6,
       compRatio: 0, compAttack: 1.25, compRelease: 37.5, compKnee: 9.54242, compAutoMakeup: true, compMakeupDb: 0, compPeak: false,
@@ -2236,6 +2239,7 @@ Panel {
               Eng { visible: !!root.svc && !!root.svc.mic.processingFallback; text: "Classic fallback"; color: root.accent }
               Eng { visible: !!root.svc && root.svc.playbackUnderrunSamples > 0; text: "XRUN " + (root.svc ? root.svc.playbackUnderrunSamples : 0) }
             }
+            Diagnostics { service: root.svc; width: parent.width }
           }
 
           // -- mute / monitor / level ------------------------------------
@@ -2448,10 +2452,11 @@ Panel {
             Row {
               width: parent.width
               spacing: Style.space(4)
-              Push { id: simpleButton; text: "Simple"; on: !lab.expanded && !root.advancedView; onClicked: { lab.expanded = false; root.advancedView = false } }
-              Push { id: advancedButton; text: "Advanced"; on: !lab.expanded && root.advancedView; onClicked: { lab.expanded = false; root.advancedView = true } }
-              Item { width: Math.max(0, parent.width - simpleButton.width - advancedButton.width - labButton.width - parent.spacing * 3); height: 1 }
-              Push { id: labButton; text: lab.expanded ? "Mic Lab  ▾" : "Mic Lab  ▸"; on: lab.expanded; onClicked: lab.expanded = !lab.expanded }
+              Push { id: simpleButton; text: "Simple"; on: !lab.expanded && !root.performanceExpanded && !root.advancedView; onClicked: { root.performanceExpanded = false; lab.expanded = false; root.advancedView = false } }
+              Push { id: advancedButton; text: "Advanced"; on: !lab.expanded && !root.performanceExpanded && root.advancedView; onClicked: { root.performanceExpanded = false; lab.expanded = false; root.advancedView = true } }
+              Push { id: performanceButton; text: performanceExpanded ? "Live ▾" : "Live ▸"; on: root.performanceExpanded; onClicked: { lab.expanded = false; root.performanceExpanded = !root.performanceExpanded } }
+              Item { width: Math.max(0, parent.width - simpleButton.width - advancedButton.width - performanceButton.width - labButton.width - parent.spacing * 4); height: 1 }
+              Push { id: labButton; text: lab.expanded ? "Mic Lab  ▾" : "Mic Lab  ▸"; on: lab.expanded; onClicked: {root.performanceExpanded = false; lab.expanded = !lab.expanded} }
             }
             MicLab {
               id: lab; objectName: "micLab"
@@ -2462,7 +2467,20 @@ Panel {
             }
           }
           RackUnit {
-            visible: root.advancedView && !lab.expanded
+            visible: performanceExpanded && !lab.expanded
+            Performance {
+              id: liveRack
+              Component.onCompleted: { if (libraryPrefs.slotData) { try { slotPatches = JSON.parse(libraryPrefs.slotData) } catch (e) {} } }
+              onSaved: function(patches) { slotPatches = patches; libraryPrefs.slotData = JSON.stringify(patches); libraryPrefs.sync() }
+              onVisibleChanged: if (!visible && panelOpen) { release(); restore() }
+              width: parent.width
+              service: root.svc
+              panelOpen: root.opened
+              fg: root.fg; accent: root.accent; fontFamily: root.fontFamily
+            }
+          }
+          RackUnit {
+            visible: root.advancedView && !lab.expanded && !performanceExpanded
             Item {
               width: parent.width
               height: Style.space(12)
@@ -2488,7 +2506,7 @@ Panel {
 
           // -- the open unit ---------------------------------------------
           RackUnit {
-            visible: !lab.expanded
+            visible: !lab.expanded && !root.performanceExpanded
             last: true
             Item {
               width: parent.width

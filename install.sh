@@ -13,7 +13,7 @@ if [[ $MODE == --uninstall ]]; then
   if [[ -x $LIB/mic-effects-hide ]]; then
     "$LIB/mic-effects-hide" none >/dev/null 2>&1 || true
   fi
-  for tool in mic-effects-server mic-effects mic-effects-midi mic-effects-lab mic-effects-key; do
+  for tool in mic-effects-server mic-effects mic-effects-midi mic-effects-lab mic-effects-key mic-effects-route; do
     if [[ $(readlink "$BIN/$tool" || :) == "$LIB/$tool" ]]; then rm -f "$BIN/$tool"; fi
   done
   rm -rf "$LIB" "$DATA" "$CACHE"
@@ -55,7 +55,7 @@ mv -f "$LIB/mic-effects-server.new" "$LIB/mic-effects-server"
 install -m 755 "$HERE/scripts/mic-effects-hide" "$LIB/mic-effects-hide"
 install -m 644 "$HERE/wireplumber/mic-effects-hide-mics.lua" "$DATA/wireplumber/mic-effects-hide-mics.lua"
 ln -sfn "$LIB/mic-effects-server" "$BIN/mic-effects-server"
-for tool in mic-effects mic-effects-midi mic-effects-lab mic-effects-key; do
+for tool in mic-effects mic-effects-midi mic-effects-lab mic-effects-key mic-effects-route; do
   install -m 755 "$HERE/scripts/$tool" "$LIB/$tool"
   ln -sfn "$LIB/$tool" "$BIN/$tool"
 done

@@ -54,6 +54,7 @@ enum MicStage { StHpf, StHum, StNr, StGate, StComp, StDeEss, StEq, StPitch, StFx
 
 struct MicSettings {
   bool studioMode = false;
+  bool profileCpu = false;
   bool enabled = true;                 // master switch; off = plain mic (volume still applies)
   bool voiceIsolation = false;         // spectral noise suppression (fans, keyboards, street)
   float voiceIsolationIntensity = 0.6f;
@@ -183,7 +184,7 @@ struct MicSettings {
   std::vector<std::string> autoTuneNotes;
 
   bool operator==(const MicSettings& o) const {
-    return studioMode == o.studioMode && enabled == o.enabled && voiceIsolation == o.voiceIsolation && voiceIsolationIntensity == o.voiceIsolationIntensity &&
+    return studioMode == o.studioMode && profileCpu == o.profileCpu && enabled == o.enabled && voiceIsolation == o.voiceIsolation && voiceIsolationIntensity == o.voiceIsolationIntensity &&
            noiseGate == o.noiseGate && noiseGateIntensity == o.noiseGateIntensity && autoLevel == o.autoLevel &&
            autoLevelIntensity == o.autoLevelIntensity && autoLevelRatio == o.autoLevelRatio && nrAlgorithm == o.nrAlgorithm &&
            autoLevelThreshold == o.autoLevelThreshold && glueComp == o.glueComp && glueCompIntensity == o.glueCompIntensity &&
@@ -523,6 +524,8 @@ private:
 
 // The whole chain. Owned and driven by the PipeWire capture callback in
 // audio.cpp: setRate/setSettings are called from that same thread.
+struct MicDiagnostics { float peakDbfs = -120.f; float blockMs = 0.f; uint64_t discontinuities = 0; uint64_t dropouts = 0; uint64_t blockCount = 0; std::array<float, StCount> stageUs{}; };
+
 class MicProcessor {
 public:
   void setRate(int rate);
@@ -538,6 +541,18 @@ public:
   float pitchConfidence() const { return pitchConfidence_.load(); }
   float correctedPitchHz() const { return correctedPitchHz_.load(); }
   bool noiseReady() const { return studio_.readyForNoise(); }
+  bool pathChanges(const MicSettings& s) const {
+    return s.enabled != s_.enabled || s.chain != s_.chain || s.voiceIsolation != s_.voiceIsolation ||
+      s.autoTune != s_.autoTune || s.space != s_.space || s.harmony != s_.harmony ||
+      s.pitch != s_.pitch || s.formant != s_.formant || s.doubler != s_.doubler ||
+      s.studioMode != s_.studioMode || s.vocoder != s_.vocoder || s.megaphone != s_.megaphone ||
+      s.noiseGate != s_.noiseGate || s.deEsser != s_.deEsser || s.autoLevel != s_.autoLevel ||
+      s.tape != s_.tape || s.longDelay != s_.longDelay || s.slapDelay != s_.slapDelay ||
+      s.ringMod != s_.ringMod || s.lookaheadLimiter != s_.lookaheadLimiter || s.nrAlgorithm != s_.nrAlgorithm;
+  }
+  MicDiagnostics diagnostics() const { MicDiagnostics d{diagPeakDbfs_.load(), diagBlockMs_.load(), diagDiscontinuities_.load(), diagDropouts_.load(), diagBlocks_.load()};
+    for (int i = 0; i < StCount; ++i) d.stageUs[i] = diagStageUs_[i].load(std::memory_order_relaxed);
+    return d; }
   const MicMetrics& metrics() const { return metrics_; }
   MicMetrics& metrics() { return metrics_; }
   void clearLevels() { inHold_ = outHold_ = 0; inLevel_ = 0; outLevel_ = 0; }
@@ -549,6 +564,10 @@ private:
   MicSettings s_;
   float harmonyGain_[4]{};
   FxDsp fxDsp_;
+  std::atomic<float> diagPeakDbfs_{-120.f}, diagBlockMs_{0.f};
+  std::atomic<uint64_t> diagDiscontinuities_{0}, diagDropouts_{0}, diagBlocks_{0};
+  std::array<std::atomic<float>, StCount> diagStageUs_{};
+  float previousInput_ = 0.f;
   InterSampleGuard truePeakGuard_;
   LookaheadLimiter lookaheadLimiter_;
   LoudnessTarget loudnessTarget_;

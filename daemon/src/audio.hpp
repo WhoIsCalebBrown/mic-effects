@@ -1,3 +1,4 @@
+#include "transition.hpp"
 #pragma once
 #include <atomic>
 #include <map>
@@ -72,6 +73,7 @@ public:
   float inLevel() const { return capturing_.load() ? proc_.inLevel() : 0.f; }
   float outLevel() const { return capturing_.load() ? proc_.outLevel() : 0.f; }
   float targetNote() const { return capturing_.load() ? proc_.targetNote() : 0.f; }
+  MicDiagnostics diagnostics() const { return proc_.diagnostics(); }
   float pitchHz() const { return capturing_.load() ? proc_.pitchHz() : 0.f; }
   float pitchConfidence() const { return capturing_.load() ? proc_.pitchConfidence() : 0.f; }
   float correctedPitchHz() const { return capturing_.load() ? proc_.correctedPitchHz() : 0.f; }
@@ -165,6 +167,7 @@ private:
   std::string wantedSource_, currentSource_;
 
   MicProcessor proc_;                 // touched by the capture callback only
+  VoiceTransition transition_;
   bool wasMuted_ = false;             // data thread: reset the chain once when mute starts
   std::mutex setMu_;
   MicSettings pending_;

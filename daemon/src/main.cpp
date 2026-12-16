@@ -98,7 +98,7 @@ void eqFromJson(const json& value, std::vector<EqBand>& output) {
 }
 
 json settingsToJson(const MicSettings& s) {
-  return {{"enabled", s.enabled}, {"studioMode", s.studioMode}, {"voiceIsolation", s.voiceIsolation}, {"voiceIsolationIntensity", s.voiceIsolationIntensity},
+  return {{"enabled", s.enabled}, {"studioMode", s.studioMode}, {"profileCpu", s.profileCpu}, {"voiceIsolation", s.voiceIsolation}, {"voiceIsolationIntensity", s.voiceIsolationIntensity},
           {"noiseGate", s.noiseGate}, {"noiseGateIntensity", s.noiseGateIntensity},
           {"autoLevel", s.autoLevel}, {"autoLevelIntensity", s.autoLevelIntensity},
           {"autoLevelRatio", s.autoLevelRatio}, {"autoLevelThreshold", s.autoLevelThreshold}, {"nrAlgorithm", s.nrAlgorithm},
@@ -170,7 +170,7 @@ void settingsFromJson(const json& value, MicSettings& s) {
   auto string = [&](const char* key, std::string& target) {
     if (value.contains(key) && value[key].is_string()) target = value[key];
   };
-  boolean("enabled", s.enabled); boolean("studioMode", s.studioMode);
+  boolean("enabled", s.enabled); boolean("studioMode", s.studioMode); boolean("profileCpu", s.profileCpu);
   boolean("voiceIsolation", s.voiceIsolation); unit("voiceIsolationIntensity", s.voiceIsolationIntensity);
   boolean("noiseGate", s.noiseGate); unit("noiseGateIntensity", s.noiseGateIntensity);
   boolean("autoLevel", s.autoLevel);
@@ -596,6 +596,7 @@ class Daemon {
                 {"deEsserReductionDb", audio_.metrics().deEsserReductionDb()},
                 {"estimatedLatencyMs", std::round(1000.0 * reportedLatencySamples(settings, audio_.rate(), audio_.noiseReady()) / std::max(1, audio_.rate()))},
                 {"playbackUnderrunSamples", audio_.playbackUnderrunSamples()},
+                {"diagnostics", [&] { const auto d = audio_.diagnostics(); json stages = json::array(); for (size_t i = 0; i < d.stageUs.size(); ++i) stages.push_back({{"name", MicSettings::stageNames()[i]}, {"us", d.stageUs[i]}}); return json{{"peakDbfs", d.peakDbfs}, {"blockMs", d.blockMs}, {"discontinuities", d.discontinuities}, {"silentBlocks", d.dropouts}, {"blockCount", d.blockCount}, {"stageUs", stages}, {"protected", settings.limiter || settings.truePeak}}; }()},
                 {"hideAll", hidden_.all}, {"sameForAll", config_.sameForAll},
                 {"settings", settingsToJson(effectiveSettings())}, {"eqTypes", MicSettings::eqTypeNames()},
                 {"stages", MicSettings::stageNames()}, {"voices", MicSettings::voiceNames()},

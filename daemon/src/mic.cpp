@@ -3,6 +3,7 @@
 #include "fx_dsp.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <numeric>
@@ -1243,6 +1244,8 @@ float MicProcessor::snapHz(float f) const {
 
 void MicProcessor::process(float* x, int n) {
   if (n <= 0) return;
+  const bool profile = s_.profileCpu;
+  const auto profileStart = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   if (!inited_) setRate(rate_);   // no format callback yet: size the buffers now
   if (dirty_) rebuild();
 
@@ -1268,7 +1271,7 @@ void MicProcessor::process(float* x, int n) {
     for (int i = 0; i < n; i++) x[i] = mixf(dry_[i], x[i], m);
   };
 
-  float inPeak = 0;
+  float inPeak = 0, blockPeak = 0;
   for (int i = 0; i < n; i++) {
     // A single wild sample used to live on in the filter memories: inf and NaN
     // for ever, and a merely huge value (1e19 is an ordinary bit pattern for
@@ -1278,6 +1281,9 @@ void MicProcessor::process(float* x, int n) {
     else if (x[i] > 4.f) x[i] = 4.f;
     else if (x[i] < -4.f) x[i] = -4.f;
     inPeak = std::max(inPeak, std::fabs(x[i]));
+    blockPeak = std::max(blockPeak, std::fabs(x[i]));
+    if (std::fabs(x[i] - previousInput_) > 1.5f) diagDiscontinuities_.fetch_add(1, std::memory_order_relaxed);
+    previousInput_ = x[i];
   }
   metrics_.input(x, n, rate_);
   metrics_.reduction(0.f, 0.f, 0.f, 0.f);
@@ -1297,7 +1303,9 @@ void MicProcessor::process(float* x, int n) {
     // code it was when the order was fixed; only the sequencing moved, so a
     // reordered chain is not a different implementation of the same effects.
     for (int k = 0; k < orderN_; k++) {
-      switch (order_[k]) {
+      const int stage = order_[k];
+      const auto stageStart = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+      switch (stage) {
       case StHpf: {
         if (s_.highPass) for (int i = 0; i < n; i++) x[i] = hp_.run(x[i]);
         break;
@@ -1682,6 +1690,7 @@ void MicProcessor::process(float* x, int n) {
         break;
       }
       }
+      if (profile) diagStageUs_[stage].store(std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - stageStart).count(), std::memory_order_relaxed);
     }
   }
 
@@ -1695,6 +1704,9 @@ void MicProcessor::process(float* x, int n) {
       y *= gainNow_;
     }
     if (s_.enabled && s_.truePeak) truePeakGuard_.process(&y, 1, s_.limiter ? limiterCeilingGain_ : dbToLin(-1.f));
+    // Explicit final headroom guard, independent of the selectable insert chain.
+    const float safetyCeiling = s_.limiter ? limiterCeilingGain_ : 1.f;
+    if (s_.enabled && s_.limiter && std::fabs(y) > safetyCeiling) y = std::copysign(safetyCeiling, y);
     // Gentle soft limiter so an effect (or the makeup gain) can never clip hard.
     float a = std::fabs(y);
     if (a > 0.8f) y = std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f), y);
@@ -1714,4 +1726,8 @@ void MicProcessor::process(float* x, int n) {
 #if defined(__x86_64__) || defined(__i386__)
   _mm_setcsr(mxcsr);   // the callback borrowed the thread; hand it back as found
 #endif
+  diagPeakDbfs_.store(blockPeak > 0.f ? 20.f * std::log10(blockPeak) : -120.f, std::memory_order_relaxed);
+  diagBlocks_.fetch_add(1, std::memory_order_relaxed);
+  if (blockPeak < 1.0e-6f) diagDropouts_.fetch_add(1, std::memory_order_relaxed);
+  if (profile) { const auto elapsed = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - profileStart).count(); diagBlockMs_.store(elapsed, std::memory_order_relaxed); }
 }

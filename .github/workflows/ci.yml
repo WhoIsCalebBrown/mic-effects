@@ -45,5 +45,7 @@ jobs:
             pacman -Syu --noconfirm --needed gcc make pkgconf libpipewire rnnoise python python-numpy
             make -C daemon all test -j2
             python -B tests/tst_persistence.py daemon/build/mic-effects-server
-            python -B -m unittest tests/tst_mic_effects_cli.py tests/tst_midi_notes.py tests/tst_mic_lab.py
+            python -B -m unittest tests/tst_mic_effects_cli.py tests/tst_midi_notes.py tests/tst_mic_lab.py tests/test_mic_effects_key.py
+            python -B tests/tst_factory_audio.py daemon/build/mic-effects-server
+            bash tests/test_mic_effects_route.sh
           '

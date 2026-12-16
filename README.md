@@ -74,11 +74,12 @@ on the right. Only selecting a sound changes the audio. Search across groups by
 name, artist reference or description. The star pins a favourite. **My presets**
 includes saved versions of factory sounds. **All** includes every available patch.
 
-- **Music** includes three original processing variations for each reference:
-  Travis Scott (wide, atmospheric and low ad-lib), Drake (gentle, doubled and
-  tape), Yeat (saturated, octave and metallic). These process your own voice;
-  they aren't sampled voices or artist-endorsed presets. Set the song key in
-  **Pitch**. These nine patches start in minor and preserve the selected root.
+- **Artist Series** has 72 original processing chains across 21 styles.
+  Travis Scott, Drake and Yeat each have six variations. Search for an artist
+  or browse their subgroup. These process your own voice, not samples or
+  artist-endorsed presets. Set the song key in **Pitch**. **Key lock** retains
+  your scale and latched notes too. **Match** enables a shared loudness target;
+  short passages can still sound different in level.
 - **Studio** includes Dry Booth and Velvet Radio alongside Studio Smooth.
 - **Fun** includes Pocket FM and Moon Mouse. **Utility** covers calls and dry input.
 
@@ -88,6 +89,36 @@ editing, selecting a sound toggles membership rather than applying it. A sound c
 belong to multiple groups. Deleting a group never deletes its presets. Group names
 and preset keys live in `$XDG_CONFIG_HOME/mic-effects/groups.ini` (default
 `~/.config/mic-effects/groups.ini`), separate from the daemon's audio settings.
+
+Drag a sound onto a custom group, use `/` in names for nested groups, or
+choose **Duplicate** to make an editable copy. **Preview** uses an existing
+Mic Lab take and does not change live audio. Transfer sounds between machines
+with `mic-effects pack-export tour.json orbit-lead sub-shift` and
+`mic-effects pack-import tour.json`. Imports reject duplicate user keys as a
+unit. Packs contain sounds, not group assignments (100 sounds, 1 MiB maximum).
+
+### Pitch, effects and live controls (v1.6–1.8)
+
+- **Pitch**: start with Classic for older patches. Try Natural, Studio, Melodic,
+  Trap, Hard Lock or Experimental. Adjust attack, release and vibrato or build
+  a four-part harmony. [Detect key](docs/microphone-effects-key-detection.md)
+  analyzes a local instrumental; confirm the suggestion before it changes the rack.
+  The shared pitch shifter now crossfades changes in tracked period.
+- **FX / Verb**: try micropitch, chorus, phaser, rotary, tube saturation,
+  bitcrushing, wavefolding, tempo sync and ducked returns. The virtual mic is mono.
+- **Live**: save the current settings into Verse, Chorus or Ad-lib. Hold for a
+  temporary ad-lib; release to return. Switch slots or restore the original rack.
+  Atmosphere, Drive and Width each move several effects. Optional controls:
+  [hotkeys](docs/performance.md) and [MIDI](docs/mic-effects-midi.md).
+- **Mic Lab**: record a dry take, inspect its waveform, save two settings in
+  Compare, and play matched versions or export both. Select PCM16, PCM24 or
+  float32 on Record. Dry capture bypasses software processing and mute.
+- **Diagnostics**: input peak and large sample jumps are indicators, not a
+  count of audible clicks. Underruns count missing playback samples. Enable
+  stage timing to measure DSP work per block, not device round-trip latency.
+  Low latency changes settings to bypass buffered stages; save a preset first.
+  [Optional routing and offline latency](docs/mic-effects-route.md) use explicit
+  PipeWire port pairs and reference/return WAVs. No links are made on install.
 
 ### Studio presets (48 kHz)
 

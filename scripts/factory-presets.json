@@ -4,6 +4,7 @@
     "label": "Orbit Lead",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -226,6 +227,7 @@
     "label": "Violet Haze",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -448,6 +450,7 @@
     "label": "Launch Code",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -670,6 +673,7 @@
     "label": "After Hours",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -892,6 +896,7 @@
     "label": "Rain Glass",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -1114,6 +1119,7 @@
     "label": "Night Note",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -1336,6 +1342,7 @@
     "label": "Redline",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -1558,6 +1565,7 @@
     "label": "Sub Shift",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -1780,6 +1788,7 @@
     "label": "Ion Stack",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -2002,6 +2011,7 @@
     "label": "Dry Booth",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.58,
       "noiseGate": false,
@@ -2224,6 +2234,7 @@
     "label": "Velvet Radio",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.965,
       "noiseGate": true,
@@ -2446,6 +2457,7 @@
     "label": "Pocket FM",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -2634,6 +2646,7 @@
     "label": "Moon Mouse",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -2800,6 +2813,7 @@
     "label": "Broadcast",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -2995,6 +3009,7 @@
     "label": "Crystal",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -3183,6 +3198,7 @@
     "label": "Late Night",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": true,
@@ -3364,6 +3380,7 @@
     "label": "Clean",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -3530,6 +3547,7 @@
     "label": "Voice",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -3696,6 +3714,7 @@
     "label": "Meeting",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.7,
       "noiseGate": true,
@@ -3884,6 +3903,7 @@
     "label": "Studio Smooth",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.965,
       "noiseGate": true,
@@ -4106,6 +4126,7 @@
     "label": "Night Flight",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.965,
       "noiseGate": true,
@@ -4328,6 +4349,7 @@
     "label": "Podcast",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.4,
       "noiseGate": false,
@@ -4516,6 +4538,7 @@
     "label": "Tuned Trap",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -4731,6 +4754,7 @@
     "label": "Neon",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -4912,6 +4936,7 @@
     "label": "Dreamscape",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -5078,6 +5103,7 @@
     "label": "Chorus Angel",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -5244,6 +5270,7 @@
     "label": "Octave Stack",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -5410,6 +5437,7 @@
     "label": "Dream Duet",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -5576,6 +5604,7 @@
     "label": "Dark Matter",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -5742,6 +5771,7 @@
     "label": "Telephone",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -5930,6 +5960,7 @@
     "label": "Intercom",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -6118,6 +6149,7 @@
     "label": "Vocoder",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -6284,6 +6316,7 @@
     "label": "Direct",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -6450,6 +6483,7 @@
     "label": "Low Latency",
     "set": {
       "studioMode": false,
+      "profileCpu": false,
       "voiceIsolation": false,
       "voiceIsolationIntensity": 0.6,
       "noiseGate": false,
@@ -6629,6 +6663,7 @@
     "label": "Balanced",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.72,
       "noiseGate": false,
@@ -6851,6 +6886,7 @@
     "label": "Astro Bounce",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -7073,6 +7109,7 @@
     "label": "Desert Mirage",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -7295,6 +7332,7 @@
     "label": "Industrial Heaven",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -7517,6 +7555,7 @@
     "label": "Toronto Winter",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -7739,6 +7778,7 @@
     "label": "Champagne",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -7961,6 +8001,7 @@
     "label": "Voicemail",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -8162,6 +8203,7 @@
     "label": "Alien Language",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -8384,6 +8426,7 @@
     "label": "Dystopia",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -8606,6 +8649,7 @@
     "label": "Rage Signal",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -8828,6 +8872,7 @@
     "label": "Purple Rain",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -9050,6 +9095,7 @@
     "label": "Toxic",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -9272,6 +9318,7 @@
     "label": "Midnight Slur",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -9494,6 +9541,7 @@
     "label": "Vamp",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -9716,6 +9764,7 @@
     "label": "Baby Voice",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -9938,6 +9987,7 @@
     "label": "Deep Rage",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -10160,6 +10210,7 @@
     "label": "Candy Paint",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -10382,6 +10433,7 @@
     "label": "Floating",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -10604,6 +10656,7 @@
     "label": "Neon Highway",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -10826,6 +10879,7 @@
     "label": "Eternal",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -11048,6 +11102,7 @@
     "label": "Hyperpop",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -11270,6 +11325,7 @@
     "label": "Pink Galaxy",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -11492,6 +11548,7 @@
     "label": "Overdrive",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -11714,6 +11771,7 @@
     "label": "Chaos",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -11936,6 +11994,7 @@
     "label": "Glitch",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -12158,6 +12217,7 @@
     "label": "Nocturnal",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -12380,6 +12440,7 @@
     "label": "Runway",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -12602,6 +12663,7 @@
     "label": "Blackout",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -12824,6 +12886,7 @@
     "label": "Hard Lock",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -13046,6 +13109,7 @@
     "label": "Robotic Love",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -13268,6 +13332,7 @@
     "label": "Club Mode",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -13490,6 +13555,7 @@
     "label": "Heartbreak",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -13712,6 +13778,7 @@
     "label": "Digital Choir",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -13934,6 +14001,7 @@
     "label": "Industrial",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -14156,6 +14224,7 @@
     "label": "After Dark",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -14378,6 +14447,7 @@
     "label": "Neon Lights",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -14600,6 +14670,7 @@
     "label": "Velvet Sky",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -14822,6 +14893,7 @@
     "label": "Sunflower Glow",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -15044,6 +15116,7 @@
     "label": "Cigarette Smoke",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -15266,6 +15339,7 @@
     "label": "Golden",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -15488,6 +15562,7 @@
     "label": "Duality",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -15710,6 +15785,7 @@
     "label": "Pink Tape",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -15932,6 +16008,7 @@
     "label": "Blonde Air",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": false,
@@ -16154,6 +16231,7 @@
     "label": "Lucid",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -16376,6 +16454,7 @@
     "label": "Melancholy",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -16598,6 +16677,7 @@
     "label": "Freestyle",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -16820,6 +16900,7 @@
     "label": "Elastic",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -17042,6 +17123,7 @@
     "label": "Slime",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -17264,6 +17346,7 @@
     "label": "Warped",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -17486,6 +17569,7 @@
     "label": "Triplet",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -17708,6 +17792,7 @@
     "label": "Adlib King",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -17930,6 +18015,7 @@
     "label": "Ice",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -18152,6 +18238,7 @@
     "label": "Martian",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -18374,6 +18461,7 @@
     "label": "Rebirth",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -18596,6 +18684,7 @@
     "label": "Alien Radio",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -18797,6 +18886,7 @@
     "label": "Hyperdrive",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -19019,6 +19109,7 @@
     "label": "Crush",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -19241,6 +19332,7 @@
     "label": "Digital Candy",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -19463,6 +19555,7 @@
     "label": "Robot Love",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -19685,6 +19778,7 @@
     "label": "Chrome",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -19907,6 +20001,7 @@
     "label": "Human Machine",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -20129,6 +20224,7 @@
     "label": "Fracture",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -20351,6 +20447,7 @@
     "label": "Winter Choir",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,
@@ -20573,6 +20670,7 @@
     "label": "Glass",
     "set": {
       "studioMode": true,
+      "profileCpu": false,
       "voiceIsolation": true,
       "voiceIsolationIntensity": 0.68,
       "noiseGate": true,

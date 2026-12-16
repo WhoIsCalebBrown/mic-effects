@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  mic-effects-route start --yes [--dry-in PORT --dry-out PORT] [--wet-in PORT --wet-out PORT] [--music-in PORT --music-out PORT]
+  mic-effects-route stop
+  mic-effects-route latency REFERENCE.wav RETURN.wav
+
+Routing is opt-in. Ports are connected with pw-link; no capture or default-device
+changes are made. Latency is measured offline from 16-bit PCM WAV files.
+USAGE
+}
+fail() { printf 'mic-effects-route: %s\n' "$*" >&2; exit 2; }
+state_file="${MIC_EFFECTS_ROUTE_STATE:-${XDG_RUNTIME_DIR:-${HOME}/.cache}/mic-effects-route.links}"
+need() { command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"; }
+
+start() {
+  local yes=0 dry_in= dry_out= wet_in= wet_out= music_in= music_out=
+  while (($#)); do
+    case "$1" in
+      --yes) yes=1; shift ;;
+      --dry-in|--dry-out|--wet-in|--wet-out|--music-in|--music-out)
+        (($# >= 2)) || fail "$1 requires a port"
+        case "$1" in --dry-in) dry_in=$2;; --dry-out) dry_out=$2;; --wet-in) wet_in=$2;; --wet-out) wet_out=$2;; --music-in) music_in=$2;; --music-out) music_out=$2;; esac
+        shift 2 ;;
+      *) fail "unknown start option: $1" ;;
+    esac
+  done
+  ((yes)) || fail 'routing requires explicit --yes opt-in'
+  local -a src=() dst=()
+  [[ -z "$dry_in$dry_out" ]] || { [[ -n "$dry_in" && -n "$dry_out" ]] || fail 'dry route requires --dry-in and --dry-out'; src+=("$dry_in"); dst+=("$dry_out"); }
+  [[ -z "$wet_in$wet_out" ]] || { [[ -n "$wet_in" && -n "$wet_out" ]] || fail 'wet route requires --wet-in and --wet-out'; src+=("$wet_in"); dst+=("$wet_out"); }
+  [[ -z "$music_in$music_out" ]] || { [[ -n "$music_in" && -n "$music_out" ]] || fail 'music route requires --music-in and --music-out'; src+=("$music_in"); dst+=("$music_out"); }
+  ((${#src[@]})) || fail 'specify at least one complete route pair'
+  need pw-link
+  [[ ! -e "$state_file" ]] || fail "route state exists; run stop first: $state_file"
+  mkdir -p "$(dirname "$state_file")"
+  for port in "${src[@]}" "${dst[@]}"; do
+    [[ $port != -* && $port != *$'\t'* && $port != *$'\n'* ]] || fail 'invalid port'
+  done
+  (set -C; : > "$state_file")
+  local i
+  for i in "${!src[@]}"; do
+    if pw-link "${src[$i]}" "${dst[$i]}"; then printf '%s\t%s\n' "${src[$i]}" "${dst[$i]}" >> "$state_file"; else
+      stop || true
+      fail "pw-link failed for ${src[$i]} -> ${dst[$i]}"
+    fi
+  done
+  printf 'Requested links created. Remove them with: mic-effects-route stop\n'
+}
+stop() {
+  [[ -f "$state_file" ]] || fail "no route state found: $state_file"
+  need pw-link
+  local src dst
+  while IFS=$'\t' read -r src dst; do [[ -z "$src" ]] || pw-link -d "$src" "$dst" || true; done < "$state_file"
+  rm -f "$state_file"
+}
+latency() {
+  (($# == 2)) || fail 'latency requires reference.wav and returned.wav'
+  need python3
+  python3 - "$1" "$2" <<'PY'
+import sys, wave
+import numpy as np
+
+def read(path):
+    with wave.open(path,'rb') as f:
+        if f.getsampwidth()!=2: raise SystemExit('Expected 16-bit PCM WAV')
+        rate = f.getframerate()
+        x = np.frombuffer(f.readframes(min(2000000,rate*20)),dtype='<i2').reshape(-1,f.getnchannels()).mean(axis=1)
+    if len(x)<2 or x.std()<1: raise SystemExit('Missing reference signal')
+    return rate,x-x.mean()
+r,a=read(sys.argv[1]); rr,b=read(sys.argv[2])
+if r!=rr: raise SystemExit('WAV sample rates must match')
+n=1 << (len(a)+len(b)-2).bit_length()
+c=np.fft.irfft(np.fft.rfft(b,n)*np.fft.rfft(a[::-1],n),n)
+lag=int(np.argmax(abs(c)))-len(a)+1
+print(f'{lag} samples, {lag*1000.0/r:.3f} ms (sample_rate={r})')
+PY
+}
+(($#)) || { usage >&2; exit 2; }
+command=$1; shift
+case "$command" in start) start "$@";; stop) stop;; latency) latency "$@";; -h|--help|help) usage;; *) fail "unknown command: $command";; esac

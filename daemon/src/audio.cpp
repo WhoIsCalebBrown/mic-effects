@@ -381,6 +381,7 @@ void AudioEngine::closeCapture() {
   // run in the data thread and resetting them here would make a reader replay
   // whatever was last written. They simply stop advancing until we write again.
   proc_.clearLevels();
+  transition_.reset();
   proc_.reset();   // no reverb tail or denoise backlog from before the mic closed
   { std::lock_guard<std::mutex> lk(mu_); currentSource_.clear(); captureNode_ = 0xffffffffu; }
 }
@@ -901,6 +902,7 @@ void AudioEngine::onCaptureProcess() {
       // Settings arrive from the control thread; never block the data thread
       // for them (the next block picks them up instead).
       if (pendingDirty_.load() && setMu_.try_lock()) {
+        if (proc_.pathChanges(pending_)) transition_.begin(procRate_.load());
         proc_.setSettings(pending_);
         pendingDirty_ = false;
         setMu_.unlock();
@@ -909,11 +911,12 @@ void AudioEngine::onCaptureProcess() {
         std::fill(work_.begin(), work_.begin() + n, 0.f);
         // Drop what the effects were still holding (a reverb tail, the denoise
         // queue), so unmuting cannot hand apps a scrap of pre-mute audio.
-        if (!wasMuted_) { proc_.reset(); wasMuted_ = true; }
+        if (!wasMuted_) { transition_.reset(); proc_.reset(); wasMuted_ = true; }
         proc_.clearLevels();
       } else {
         wasMuted_ = false;
         proc_.process(work_.data(), n);
+        transition_.apply(work_.data(), n);
       }
       // Append only: each reader trims its own backlog (readRing), so a reader
       // that is not being called cannot drag the other one back.

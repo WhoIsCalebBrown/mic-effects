@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Private microphone lab helpers. Capture is explicit; no virtual mic is used."""
-import argparse, array, json, math, os, pathlib, shutil, signal, stat, subprocess, sys, tempfile, wave
+import argparse, array, json, math, os, pathlib, shutil, signal, stat, subprocess, sys, tempfile, wave, struct
 
 RATE = 48000
 
@@ -215,20 +215,46 @@ def capture(args):
     if sys.byteorder!='little': mono.byteswap()
     _atomic_bytes(args.output,mono.tobytes()); print("Take ready")
 
-def write_wav(path,samples,rate=RATE):
+def write_wav(path,samples,rate=RATE,export_format='pcm16'):
     path=pathlib.Path(path); parent=path.parent
     if not parent.is_dir(): raise ValueError('export folder does not exist')
+    if export_format not in ('pcm16','pcm24','float32'): raise ValueError('unsupported WAV format')
+    width={'pcm16':2,'pcm24':3,'float32':4}[export_format]
     fd,tmp=tempfile.mkstemp(prefix='.miclab-',suffix='.wav',dir=str(parent)); os.close(fd)
     try:
         with wave.open(tmp,'wb') as w:
-            w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
-            data=array.array('h',(int(max(-1,min(1,float(x)))*32767) for x in samples))
-            if sys.byteorder!='little': data.byteswap()
-            w.writeframes(data.tobytes())
-        os.chmod(tmp,0o600); os.replace(tmp,path)
+            w.setnchannels(1); w.setsampwidth(width); w.setframerate(rate)
+            if export_format=='float32':
+                data=array.array('f',(max(-1,min(1,float(x))) for x in samples))
+                if sys.byteorder!='little': data.byteswap()
+                frames=data.tobytes()
+            elif export_format=='pcm24':
+                frames=b''.join(int(max(-1,min(1,float(x)))*8388607).to_bytes(4,'little',signed=True)[:3] for x in samples)
+            else:
+                data=array.array('h',(int(max(-1,min(1,float(x)))*32767) for x in samples))
+                if sys.byteorder!='little': data.byteswap()
+                frames=data.tobytes()
+            w.writeframes(frames)
+        if export_format == 'float32':
+            with open(tmp,'rb') as f: payload = f.read()[44:]
+            riff_size = 36 + len(payload)
+            header = struct.pack('<4sI4s4sIHHIIHH4sI', b'RIFF', riff_size, b'WAVE', b'fmt ', 16, 3, 1, rate, rate*4, 4, 32, b'data', len(payload))
+            with open(tmp,'wb') as f: f.write(header); f.write(payload)
+        os.chmod(tmp,0o600)
+        # Exclusive destination creation prevents accidental overwrite and symlink following.
+        fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,'wb') as dst, open(tmp,'rb') as src: shutil.copyfileobj(src,dst)
     finally:
         try: os.unlink(tmp)
         except FileNotFoundError: pass
+
+def batch_output_path(folder, name):
+    folder=pathlib.Path(folder).resolve()
+    if not name or pathlib.Path(name).name != name or name in ('.','..'):
+        raise ValueError('preset name must be a simple filename')
+    path=folder/(name+'.wav')
+    if path.exists() or path.is_symlink(): raise FileExistsError(str(path))
+    return path
 
 def isolate(samples, center, width):
     """Audition only the selected frequency range in a saved take, not the call."""
@@ -244,18 +270,31 @@ def main():
     p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest='command',required=True)
     c=sub.add_parser('capture'); c.add_argument('output'); c.add_argument('--seconds',type=int,choices=range(10,31),required=True); c.add_argument('--source',required=True); c.add_argument('--channel',choices=('mono','left','right'),default='mono')
     a=sub.add_parser('analyze'); a.add_argument('input')
-    e=sub.add_parser('export'); e.add_argument('input'); e.add_argument('output')
+    e=sub.add_parser('export'); e.add_argument('input'); e.add_argument('output'); e.add_argument('--format',choices=('pcm16','pcm24','float32'),default='pcm16')
     pl=sub.add_parser('play'); pl.add_argument('input'); pl.add_argument('--loop',action='store_true')
     for name in ('inventory', 'recommend'):
         sub.add_parser(name).add_argument('directory')
     clean=sub.add_parser('cleanup'); clean.add_argument('directory')
     r=sub.add_parser('render'); r.add_argument('input'); r.add_argument('output'); r.add_argument('--settings-json',required=True)
+    wf=sub.add_parser('waveform'); wf.add_argument('input'); wf.add_argument('--bins',type=int,default=128)
+    pair=sub.add_parser('pair'); pair.add_argument('dry'); pair.add_argument('wet'); pair.add_argument('--settings-json',required=True); pair.add_argument('--format',choices=('pcm16','pcm24','float32'),default='pcm24')
+    batch=sub.add_parser('batch'); batch.add_argument('dry'); batch.add_argument('folder'); batch.add_argument('snapshots'); batch.add_argument('--format',choices=('pcm16','pcm24','float32'),default='pcm24')
     solo=sub.add_parser('solo'); solo.add_argument('input'); solo.add_argument('output')
     solo.add_argument('center',type=float); solo.add_argument('width',type=float)
     residual=sub.add_parser('noise-only'); residual.add_argument('input'); residual.add_argument('output'); residual.add_argument('--settings-json',required=True)
     check=sub.add_parser('validate'); check.add_argument('input'); check.add_argument('--room',action='store_true')
     args=p.parse_args()
     if args.command=='capture': capture(args)
+    elif args.command=='waveform': print(json.dumps({'bins':waveform_bins(read_raw(args.input), args.bins)}))
+    elif args.command=='pair':
+        render_take_pair(args.dry,args.wet,json.loads(args.settings_json),args.format)
+        print('Wet WAV ready')
+    elif args.command=='batch':
+        snapshots = json.loads(args.snapshots) if args.snapshots.startswith('{') else json.loads(pathlib.Path(args.snapshots).read_text())
+        if not isinstance(snapshots,dict) or not 1 <= len(snapshots) <= 100 or not all(isinstance(v,dict) for v in snapshots.values()):
+            raise ValueError('Choose between 1 and 100 named settings snapshots')
+        paths=batch_export(args.dry,args.folder,snapshots,args.format)
+        print(f'{len(paths)} WAV previews exported')
     elif args.command=='solo':
         _clear_private_output(args.output)
         _atomic_bytes(args.output,isolate(read_raw(args.input),args.center,args.width).tobytes())
@@ -273,7 +312,7 @@ def main():
         _atomic_bytes(args.output,noise_residual(dry,nr).tobytes())
         print('Noise-only residual ready · may contain speech leakage; local audition only')
     elif args.command=='analyze': print(json.dumps(analyze(read_raw(args.input))))
-    elif args.command=='export': write_wav(args.output,read_raw(args.input)); print('WAV exported')
+    elif args.command=='export': write_wav(args.output,read_raw(args.input),export_format=args.format); print('WAV exported')
     elif args.command in ('inventory', 'recommend'):
         print(json.dumps(calibration_set(args.directory, args.command == 'recommend')))
     elif args.command=='cleanup':
@@ -292,7 +331,7 @@ def main():
         home=os.environ.get('HOME',''); daemon=shutil.which('mic-effects-server') or os.path.join(home,'.local/lib/mic-effects/mic-effects-server')
         if not os.path.isfile(daemon): raise RuntimeError('mic-effects-server render command unavailable')
         settings=json.loads(args.settings_json)
-        with open(args.input,'rb') as src: result=subprocess.run([daemon,'render'],input=json.dumps(settings).encode()+b'\n'+src.read(),stdout=subprocess.PIPE,check=True)
+        with open(args.input,'rb') as src: result=subprocess.run([daemon,'render-aligned'],input=json.dumps(settings).encode()+b'\n'+src.read(),stdout=subprocess.PIPE,check=True)
         rendered=array.array('f'); rendered.frombytes(result.stdout)
         if sys.byteorder!='little': rendered.byteswap()
         matched,gain=loudness_match(read_raw(args.input),rendered)
@@ -301,10 +340,58 @@ def main():
         _atomic_bytes(args.output,out.tobytes()); print('Offline render ready · match %.2f×'%gain)
     return 0
 
+
+
+
+def write_raw(path, samples):
+    data = array.array('f', (float(x) for x in samples))
+    if sys.byteorder != 'little': data.byteswap()
+    _atomic_bytes(path, data.tobytes())
+
+def waveform_bins(samples, count=128):
+    if count < 1: raise ValueError('bin count must be positive')
+    if not samples: return []
+    size = len(samples)
+    count = min(count,size,2048)
+    segments = (samples[i*size//count:(i+1)*size//count] for i in range(count))
+    return [(float(min(chunk)),float(max(chunk))) for chunk in segments]
+
+def render_take_pair(dry_path, wet_path, settings, sample_format='pcm24', renderer=None):
+    """Render saved dry audio to a matched wet WAV without opening a capture device."""
+    dry = read_raw(dry_path)
+    if renderer is not None:
+        wet = renderer(dry, settings)
+    else:
+        home = os.environ.get('HOME', '')
+        daemon = shutil.which('mic-effects-server') or os.path.join(home, '.local/lib/mic-effects/mic-effects-server')
+        result = subprocess.run([daemon, 'render-aligned'], input=json.dumps(settings).encode()+b'\n'+array.array('f', dry).tobytes(), stdout=subprocess.PIPE, check=True)
+        wet = array.array('f'); wet.frombytes(result.stdout)
+        if sys.byteorder != 'little': wet.byteswap()
+    if len(wet) != len(dry): raise ValueError('offline renderer changed take length')
+    matched, _ = loudness_match(dry, wet)
+    write_wav(wet_path, matched, export_format=sample_format)
+    return len(matched)
+
+
+def batch_export(dry_path, folder, presets, sample_format='pcm24', renderer=None):
+    """Render named settings snapshots into a chosen folder without overwriting files."""
+    folder = pathlib.Path(folder).resolve()
+    if not folder.is_dir(): raise ValueError('export folder does not exist')
+    outputs = []
+    targets = {name:batch_output_path(folder,name) for name in presets}
+    for name, settings in presets.items():
+        target = targets[name]
+        render_take_pair(dry_path, target, settings, sample_format, renderer)
+        outputs.append(target)
+    return outputs
+
+
 if __name__=='__main__':
     try: raise SystemExit(main())
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, ImportError) as e:
-        if isinstance(e, FileNotFoundError):
+        if isinstance(e, FileExistsError):
+            detail = 'File already exists. Choose a new file or an empty export folder.'
+        elif isinstance(e, FileNotFoundError):
             name = pathlib.Path(e.filename or '').name
             detail = ('Recording not found. Record the selected take again.' if name.endswith('.raw')
                       else f'{name} is missing. Check the Microphone Effects installation.')
