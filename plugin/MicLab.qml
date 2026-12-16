@@ -38,6 +38,8 @@ Item {
   property string processed: ''
   property string output: ''
   property string exportInput: ''
+  property string exportFormat: 'pcm16'
+  readonly property var exportFormats: ['pcm16', 'pcm24', 'float32']
   property string message: ''
   property string error: ''
   property string action: ''
@@ -47,6 +49,14 @@ Item {
   property var snapshotA: null
   property var snapshotB: null
   property var previewSettings: null
+  property var capturePreviewSettings: null
+  property var waveform: []
+  property var queuedPreview: null
+  property bool audition: false
+  function updateWaveform() {
+    if (!showing || busy || !recorded) return
+    run(['waveform',take], 'Building waveform…')
+  }
   property string summary: ''
   readonly property bool busy: action !== '' || job.running
   implicitHeight: expanded ? body.implicitHeight : 0
@@ -73,6 +83,7 @@ Item {
     var source = service && service.source ? service.source.name : ''
     if (!source) { message = 'Select a physical input under Route before recording.'; return }
     invalidate()
+    capturePreviewSettings = JSON.parse(JSON.stringify(service.settings || ({})))
     run(['capture', take, '--seconds', String(seconds), '--source', source, '--channel', service.micChannel || 'mono'],
         'Recording ' + calibration + ' · ' + seconds + ' s')
   }
@@ -84,8 +95,16 @@ Item {
   function preview(settings) {
     render(['render',take,directory + '/preview-current.raw','--settings-json',JSON.stringify(settings)])
   }
+  function previewPreset(settings, playAfter) {
+    audition = !!playAfter
+    if (action === 'inventory' || action === 'waveform') { queuedPreview = settings; return }
+    if (busy) return
+    if (recorded) preview(settings)
+    else { audition = false; message = 'Select a completed take before previewing this preset.' }
+  }
   function solo(center, width) { render(['solo',take,directory + '/solo.raw',String(center),String(width)]) }
   function exportFile(path) { exportInput = path; exportDialog.open() }
+  function chooseExportFormat() { exportFormat = exportFormats[(exportFormats.indexOf(exportFormat) + 1) % exportFormats.length] }
   function play(path, loop) { run(['play',path].concat(loop ? ['--loop'] : []), loop ? 'Looping locally…' : 'Playing locally…') }
   function analyze() {
     if (!complete || busy) return
@@ -116,10 +135,20 @@ Item {
       lab.action = ''
       if (lab.cancelled) { lab.message = 'Stopped.'; lab.error = ''; return }
       if (code !== 0 || (lab.error && !lab.response)) {
+        lab.capturePreviewSettings = null; lab.queuedPreview = null; lab.audition = false
         lab.error = lab.error || ({capture:'Check the input under Route and try recording again.',
           play:'Check your playback device and try again.', export:'Choose a writable folder and try again.',
           recommend:'Check the six takes and retry analysis.', inventory:'Cannot check saved takes. Reopen Mic Lab.'})[ended] || 'Preview unavailable. Verify the take and audio engine.'
         lab.message = lab.error
+        return
+      }
+      if (ended === 'waveform') {
+        lab.waveform = lab.response ? lab.response.bins : []
+        lab.message = ''
+        if (lab.queuedPreview) {
+          let pending = lab.queuedPreview; lab.queuedPreview = null
+          Qt.callLater(function() { if (lab.showing && lab.recorded) lab.preview(pending) })
+        }
         return
       }
       if (ended === 'inventory') {
@@ -127,6 +156,16 @@ Item {
         lab.ready = lab.response.ready
         lab.invalid = lab.response.invalid || ({})
         lab.message = lab.invalid[lab.calibration] || ''
+        if (lab.capturePreviewSettings) {
+          lab.queuedPreview = lab.capturePreviewSettings; lab.capturePreviewSettings = null
+        } else if (lab.queuedPreview && !lab.recorded && lab.ready.length) {
+          lab.calibration = lab.ready.includes('Normal voice') ? 'Normal voice' : lab.ready[0]
+        }
+        if (lab.recorded) Qt.callLater(lab.updateWaveform)
+        else if (lab.queuedPreview) {
+          lab.queuedPreview = null
+          lab.message = lab.message || 'Record a usable take before previewing.'
+        }
       } else if (ended === 'capture') {
         Qt.callLater(function() { if (lab.visible && lab.expanded) lab.refresh() })
       } else if (ended === 'recommend') {
@@ -138,22 +177,29 @@ Item {
       } else if (ended === 'play') lab.message = 'Playback finished.'
       else if (['render','solo','noise-only'].indexOf(ended) >= 0) {
         lab.processed = lab.output
+        if (lab.audition) { lab.audition = false; Qt.callLater(function() { if (lab.showing && lab.processed) lab.play(lab.processed,false) }) }
         lab.message = ended === 'noise-only' ? 'Removed sound ready. Some speech may remain.' : 'Preview ready. Live settings unchanged.'
       }
     }
   }
+  FolderDialog {
+    id: batchDialog
+    title: 'Export A and B to a folder'
+    onAccepted: lab.run(['batch',lab.take,decodeURIComponent(String(selectedFolder).replace(/^file:\/\//,'')),
+      JSON.stringify({'Preview A':lab.snapshotA,'Preview B':lab.snapshotB}),'--format',lab.exportFormat], 'Exporting A and B…')
+  }
   FileDialog {
     id: exportDialog; fileMode: FileDialog.SaveFile; nameFilters: ['WAV audio (*.wav)']; defaultSuffix: 'wav'
-    onAccepted: lab.run(['export',lab.exportInput,decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ''))], 'Exporting…')
+    onAccepted: lab.run(['export',lab.exportInput,decodeURIComponent(String(selectedFile).replace(/^file:\/\//, '')),'--format',lab.exportFormat], 'Exporting…')
   }
   readonly property bool showing: visible && expanded
   onShowingChanged: {
     confirmClear = false
     if (showing) { invalidate(); ready = []; invalid = ({}); refresh() }
-    else stop()
+    else { queuedPreview = null; capturePreviewSettings = null; audition = false; stop() }
   }
   Component.onDestruction: stop()
-  onCalibrationChanged: { processed = ''; message = ''; error = '' }
+  onCalibrationChanged: { waveform = []; processed = '';  message = ''; error = '' }
   component Key: RackPush {
     fg: lab.foreground; accent: lab.accent; fontFamily: lab.fontFamily
     enabled: !lab.busy
@@ -195,8 +241,20 @@ Item {
           required property string modelData
           width: Math.floor((parent.width - 2*parent.spacing)/3)
           text: modelData; on: lab.calibration === modelData
-          onClicked: lab.calibration = modelData
+          onClicked: { lab.calibration = modelData; lab.updateWaveform() }
           Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; visible: lab.ready.indexOf(modelData) >= 0; color: lab.accent }
+        }
+      }
+    }
+    Row {
+      visible: lab.recorded && lab.waveform.length > 0; width: parent.width; height: Style.space(40)
+      Repeater {
+        model: lab.waveform
+        delegate: Rectangle {
+          required property var modelData
+          width: parent.width/lab.waveform.length; color: lab.accent
+          y: parent.height*(.5-Math.min(.5,modelData[1]*1.5))
+          height: Math.max(1,parent.height*(.5-Math.max(-.5,modelData[0]*1.5))-y)
         }
       }
     }
@@ -214,6 +272,7 @@ Item {
         Key { text: lab.recorded ? 'Retake' : 'Record'; onClicked: lab.capture() }
       }
       Transport { visible: lab.recorded; path: lab.take }
+      Key { visible: lab.recorded; text: 'WAV: ' + lab.exportFormat + ' · change'; onClicked: lab.chooseExportFormat() }
       Note { text: lab.guidance }
       Strip {
         Key { objectName: 'analyzeSet'; text: 'Analyze set'; enabled: lab.complete && !lab.busy; onClicked: lab.analyze() }
@@ -233,8 +292,9 @@ Item {
       }
       Strip {
         enabled: lab.recorded && !lab.busy && !!lab.service
-        Key { text: 'Preview A'; enabled: !!lab.snapshotA; onClicked: lab.preview(lab.snapshotA) }
-        Key { text: 'Preview B'; enabled: !!lab.snapshotB; onClicked: lab.preview(lab.snapshotB) }
+        Key { text: 'Play A'; enabled: !!lab.snapshotA; onClicked: lab.previewPreset(lab.snapshotA,true) }
+        Key { text: 'Play B'; enabled: !!lab.snapshotB; onClicked: lab.previewPreset(lab.snapshotB,true) }
+        Key { text: 'Export A+B'; enabled: !!lab.snapshotA && !!lab.snapshotB; onClicked: batchDialog.open() }
         Key { text: 'Current'; onClicked: lab.preview(lab.service.settings) }
       }
     }

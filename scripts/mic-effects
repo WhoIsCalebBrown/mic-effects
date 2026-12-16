@@ -101,6 +101,10 @@ def validate_settings(value):
     unknown = set(value) - SETTING_KEYS
     if unknown: raise ValueError("unknown setting: " + sorted(unknown)[0])
     for key, item in value.items():
+        example = FACTORIES[0]["set"].get(key)
+        if type(example) in (int,float) and type(item) not in (int,float): raise ValueError("expected number: " + key)
+        if isinstance(example, str) and not isinstance(item,str): raise ValueError("expected text: " + key)
+        if isinstance(example, bool) and not isinstance(item,bool): raise ValueError("setting must be boolean: " + key)
         if key in {"enabled", "studioMode", "voiceIsolation", "noiseGate", "autoLevel", "compAutoMakeup", "compPeak", "glueComp", "deEsser", "highPass", "humFilter", "speechAssist", "keySuppression", "floorAdapt", "limiter", "truePeak", "lookaheadLimiter", "loudnessTarget", "feedbackGuard", "tape", "ringMod", "megaphone", "vocoder", "enhance", "enhanceDynamicEq", "enhanceDePlosive", "enhanceDeClick", "enhanceExciter", "enhanceRoomTail", "doubler", "slapDelay", "longDelay", "autoTune", "harmony"} and not isinstance(item, bool): raise ValueError("setting must be boolean: " + key)
     if "enhanceBands" in value:
         bands = value["enhanceBands"]
@@ -217,6 +221,8 @@ def main(argv=None):
     p = sub.add_parser("preset"); p.add_argument("name")
     p = sub.add_parser("input"); p.add_argument("name")
     p = sub.add_parser("import"); p.add_argument("file")
+    p = sub.add_parser("pack-export"); p.add_argument("file"); p.add_argument("names", nargs="+")
+    p = sub.add_parser("pack-import"); p.add_argument("file")
     p = sub.add_parser("export"); p.add_argument("name"); p.add_argument("file")
     p = sub.add_parser("privacy"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("calibrate"); p.add_argument("args", nargs=argparse.REMAINDER)
@@ -256,6 +262,30 @@ def main(argv=None):
             tool = shutil.which("mic-effects-lab")
             if not tool: raise ValueError("mic-effects-lab is not installed")
             return subprocess.call([tool, *args.args])
+        if args.action in ("pack-import", "pack-export"):
+            if args.action == "pack-export":
+                state = request({"cmd":"get"})["mic"]
+                rows = [find_preset(name,state) for name in args.names]
+                pack = {"version":1, "presets":[{"key":p["key"],"name":p["label"],"settings":p["set"]} for p in rows]}
+            else:
+                if Path(args.file).stat().st_size > 1048576: raise ValueError("pack exceeds 1 MiB")
+                pack = json.loads(Path(args.file).read_text())
+            if not isinstance(pack,dict) or pack.get("version") != 1 or not isinstance(pack.get("presets"),list):
+                raise ValueError("invalid preset pack")
+            presets = pack["presets"]
+            if not 1 <= len(presets) <= 100: raise ValueError("expected 1–100 presets")
+            keys = set()
+            for p in presets:
+                if not isinstance(p,dict) or not isinstance(p.get("key"),str) or not KEY.fullmatch(p["key"]) or p["key"] in keys:
+                    raise ValueError("invalid or duplicate preset key")
+                keys.add(p["key"])
+                if not isinstance(p.get("name"),str) or not p["name"].strip() or len(p["name"].encode())>160:
+                    raise ValueError("invalid name")
+                validate_settings(p.get("settings"))
+            if args.action == "pack-export":
+                with open(args.file, "x") as out: json.dump(pack,out,indent=2)
+            else: print(json.dumps(request({"cmd":"presetPack","presets":presets})))
+            return 0
         if args.action == "import":
             data = json.loads(Path(args.file).read_text())
             if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("key"), str) or not KEY.fullmatch(data["key"]): raise ValueError("invalid versioned preset")

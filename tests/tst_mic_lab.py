@@ -3,6 +3,7 @@ import math
 import pathlib
 import struct
 import tempfile
+import subprocess
 import unittest
 import wave
 
@@ -91,6 +92,52 @@ class LabTests(unittest.TestCase):
             lab.write_wav(path, [0.0, 0.5, -0.5], 48000)
             with wave.open(str(path), 'rb') as w:
                 self.assertEqual((w.getnchannels(), w.getframerate(), w.getsampwidth(), w.getnframes()), (1, 48000, 2, 3))
+
+    def test_wav_export_pcm24_and_float32(self):
+        with tempfile.TemporaryDirectory() as d:
+            for fmt, width, tag in (("pcm24", 3, b"\x00\x00"), ("float32", 4, b"fmt ")):
+                path = pathlib.Path(d) / (fmt + '.wav')
+                lab.write_wav(path, [-1.0, 0.0, 0.5], 48000, fmt)
+                if fmt == 'float32':
+                    blob = path.read_bytes()
+                    self.assertEqual(struct.unpack_from('<H', blob, 20)[0], 3)
+                    self.assertEqual(len(blob), 56)
+                else:
+                    with wave.open(str(path), 'rb') as w:
+                        self.assertEqual(w.getsampwidth(), width)
+                        self.assertEqual(w.getnframes(), 3)
+            with self.assertRaises(ValueError): lab.write_wav(pathlib.Path(d)/'bad.wav', [0], export_format='pcm8')
+
+    def test_waveform_summary_and_pair_render_use_offline_samples(self):
+        samples = [(-1.0 + i / 50) for i in range(100)]
+        bins = lab.waveform_bins(samples, 10)
+        self.assertEqual(len(bins), 10)
+        self.assertAlmostEqual(bins[0][0], -1.0)
+        self.assertAlmostEqual(bins[0][1], -0.82)
+        with tempfile.TemporaryDirectory() as d:
+            dry = pathlib.Path(d) / 'dry.raw'
+            wet = pathlib.Path(d) / 'wet.raw'
+            lab.write_raw(dry, samples)
+            lab.render_take_pair(dry, wet, {}, renderer=lambda x, settings: x)
+            with wave.open(str(wet), 'rb') as w:
+                self.assertEqual(w.getnframes(), len(samples))
+                self.assertEqual(w.getsampwidth(), 3)
+
+    def test_batch_render_names_are_safe_and_non_overwriting(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = pathlib.Path(d)
+            (folder/'exists.wav').write_bytes(b'keep')
+            self.assertEqual(lab.batch_output_path(folder, 'Studio'), folder/'Studio.wav')
+            with self.assertRaises(FileExistsError): lab.batch_output_path(folder, 'exists')
+            with self.assertRaises(ValueError): lab.batch_output_path(folder, '../escape')
+            dry = folder/'dry.raw'; lab.write_raw(dry, [0.1] * 64)
+            made = lab.batch_export(dry, folder, {'Preset A': {}}, renderer=lambda x, settings: x)
+            self.assertEqual(made, [folder/'Preset A.wav'])
+
+    def test_cli_exposes_waveform_pair_and_batch_commands(self):
+        for command in ('waveform', 'pair', 'batch'):
+            result = subprocess.run(['python3', str(ROOT / 'scripts/mic-effects-lab'), command, '--help'], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_calibration_validity_reports_silence_and_clipping(self):
         good = [0.05 * math.sin(i * .2) for i in range(144000)]

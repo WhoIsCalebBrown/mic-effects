@@ -98,7 +98,7 @@ void eqFromJson(const json& value, std::vector<EqBand>& output) {
 }
 
 json settingsToJson(const MicSettings& s) {
-  return {{"enabled", s.enabled}, {"studioMode", s.studioMode}, {"voiceIsolation", s.voiceIsolation}, {"voiceIsolationIntensity", s.voiceIsolationIntensity},
+  return {{"enabled", s.enabled}, {"studioMode", s.studioMode}, {"profileCpu", s.profileCpu}, {"voiceIsolation", s.voiceIsolation}, {"voiceIsolationIntensity", s.voiceIsolationIntensity},
           {"noiseGate", s.noiseGate}, {"noiseGateIntensity", s.noiseGateIntensity},
           {"autoLevel", s.autoLevel}, {"autoLevelIntensity", s.autoLevelIntensity},
           {"autoLevelRatio", s.autoLevelRatio}, {"autoLevelThreshold", s.autoLevelThreshold}, {"nrAlgorithm", s.nrAlgorithm},
@@ -115,6 +115,7 @@ json settingsToJson(const MicSettings& s) {
           {"eq", eqToJson(s.eq)}, {"chain", s.chain}, {"voice", s.voice}, {"space", s.space},
           {"tape", s.tape}, {"ringMod", s.ringMod}, {"megaphone", s.megaphone}, {"vocoder", s.vocoder},
           {"tapeMix", s.tapeMix}, {"ringModMix", s.ringModMix}, {"megaphoneMix", s.megaphoneMix}, {"vocoderMix", s.vocoderMix},
+          {"fxMicropitch",s.fxMicropitch},{"fxChorus",s.fxChorus},{"fxFlanger",s.fxFlanger},{"fxPhaser",s.fxPhaser},{"fxRotary",s.fxRotary},{"fxBitcrush",s.fxBitcrush},{"fxTube",s.fxTube},{"fxTape",s.fxTape},{"fxTransistor",s.fxTransistor},{"fxSoftClip",s.fxSoftClip},{"fxHardClip",s.fxHardClip},{"fxWavefold",s.fxWavefold},{"fxTalkbox",s.fxTalkbox},
           {"enhance", s.enhance}, {"enhanceAmount", s.enhanceAmount},
           {"enhanceDynamicEq", s.enhanceDynamicEq}, {"enhanceDynamicEqAmount", s.enhanceDynamicEqAmount},
           {"enhanceDePlosive", s.enhanceDePlosive}, {"enhanceDePlosiveAmount", s.enhanceDePlosiveAmount},
@@ -130,11 +131,19 @@ json settingsToJson(const MicSettings& s) {
           {"spaceSize", s.spaceSize}, {"spaceDecay", s.spaceDecay}, {"spaceTone", s.spaceTone},
           {"spacePreDelay", s.spacePreDelay}, {"spaceMod", s.spaceMod}, {"spaceDiffusion", s.spaceDiffusion},
           {"spaceLowCut", s.spaceLowCut}, {"spaceModRate", s.spaceModRate}, {"spaceModDepth", s.spaceModDepth},
+          {"tempoBpm", s.tempoBpm}, {"delaySync", s.delaySync}, {"spaceShimmerAmount", s.spaceShimmerAmount},
+          {"spaceReverseAmount", s.spaceReverseAmount}, {"spaceGranularAmount", s.spaceGranularAmount},
+          {"spaceFilteredEchoAmount", s.spaceFilteredEchoAmount}, {"spaceDuckAmount", s.spaceDuckAmount},
           {"autoTune", s.autoTune}, {"autoTuneSpeed", s.autoTuneSpeed}, {"autoTuneAmount", s.autoTuneAmount},
           {"autoTuneHumanize", s.autoTuneHumanize}, {"autoTuneVibrato", s.autoTuneVibrato},
+          {"tuneMode", s.tuneMode}, {"tuneAttackMs", s.tuneAttackMs}, {"tuneReleaseMs", s.tuneReleaseMs},
+          {"tuneVibrato", s.tuneVibrato}, {"tuneThroatLength", s.tuneThroatLength},
           {"harmony", s.harmony}, {"harmonyMix", s.harmonyMix},
           {"harmonyInterval1", s.harmonyInterval1}, {"harmonyInterval2", s.harmonyInterval2},
-          {"harmonyMix2", s.harmonyMix2},
+          {"harmonyMix2", s.harmonyMix2}, {"harmonyInterval3", s.harmonyInterval3}, {"harmonyInterval4", s.harmonyInterval4},
+          {"harmonyMix3", s.harmonyMix3}, {"harmonyMix4", s.harmonyMix4},
+          {"harmonyDelay1", s.harmonyDelay1}, {"harmonyDelay2", s.harmonyDelay2}, {"harmonyDelay3", s.harmonyDelay3}, {"harmonyDelay4", s.harmonyDelay4},
+          {"harmonyMode", s.harmonyMode}, {"harmonyPreset", s.harmonyPreset},
           {"autoTuneKey", s.autoTuneKey}, {"autoTuneScale", s.autoTuneScale},
           {"autoTuneNotes", s.autoTuneNotes}};
 }
@@ -161,7 +170,7 @@ void settingsFromJson(const json& value, MicSettings& s) {
   auto string = [&](const char* key, std::string& target) {
     if (value.contains(key) && value[key].is_string()) target = value[key];
   };
-  boolean("enabled", s.enabled); boolean("studioMode", s.studioMode);
+  boolean("enabled", s.enabled); boolean("studioMode", s.studioMode); boolean("profileCpu", s.profileCpu);
   boolean("voiceIsolation", s.voiceIsolation); unit("voiceIsolationIntensity", s.voiceIsolationIntensity);
   boolean("noiseGate", s.noiseGate); unit("noiseGateIntensity", s.noiseGateIntensity);
   boolean("autoLevel", s.autoLevel);
@@ -220,6 +229,7 @@ void settingsFromJson(const json& value, MicSettings& s) {
     s.chain = chain;
   }
   boolean("tape", s.tape); boolean("ringMod", s.ringMod); boolean("megaphone", s.megaphone); boolean("vocoder", s.vocoder);
+  unit("fxMicropitch",s.fxMicropitch); unit("fxChorus",s.fxChorus); unit("fxFlanger",s.fxFlanger); unit("fxPhaser",s.fxPhaser); unit("fxRotary",s.fxRotary); unit("fxBitcrush",s.fxBitcrush); unit("fxTube",s.fxTube); unit("fxTape",s.fxTape); unit("fxTransistor",s.fxTransistor); unit("fxSoftClip",s.fxSoftClip); unit("fxHardClip",s.fxHardClip); unit("fxWavefold",s.fxWavefold); unit("fxTalkbox",s.fxTalkbox);
   unit("tapeMix", s.tapeMix); unit("ringModMix", s.ringModMix); unit("megaphoneMix", s.megaphoneMix); unit("vocoderMix", s.vocoderMix);
   boolean("enhance", s.enhance); unit("enhanceAmount", s.enhanceAmount);
   boolean("enhanceDynamicEq", s.enhanceDynamicEq); unit("enhanceDynamicEqAmount", s.enhanceDynamicEqAmount);
@@ -241,14 +251,29 @@ void settingsFromJson(const json& value, MicSettings& s) {
   unit("spaceSize", s.spaceSize); unit("spaceDecay", s.spaceDecay); unit("spaceTone", s.spaceTone);
   unit("spacePreDelay", s.spacePreDelay); unit("spaceMod", s.spaceMod); unit("spaceDiffusion", s.spaceDiffusion);
   unit("spaceLowCut", s.spaceLowCut); unit("spaceModRate", s.spaceModRate);
+  bounded("tempoBpm", s.tempoBpm, 40.f, 240.f);
+  bounded("spaceShimmerAmount", s.spaceShimmerAmount, 0.f, 1.f);
+  bounded("spaceReverseAmount", s.spaceReverseAmount, 0.f, 1.f);
+  bounded("spaceGranularAmount", s.spaceGranularAmount, 0.f, 1.f);
+  bounded("spaceFilteredEchoAmount", s.spaceFilteredEchoAmount, 0.f, 1.f);
+  bounded("spaceDuckAmount", s.spaceDuckAmount, 0.f, 1.f);
+  string("delaySync", s.delaySync);
+  if (s.delaySync != "quarter" && s.delaySync != "eighth" && s.delaySync != "dottedEighth" && s.delaySync != "triplet") s.delaySync = "off";
   bool hadModDepth = value.contains("spaceModDepth");
   unit("spaceModDepth", s.spaceModDepth);
   if (!hadModDepth && value.contains("spaceMod")) s.spaceModDepth = s.spaceMod;
   boolean("autoTune", s.autoTune); unit("autoTuneSpeed", s.autoTuneSpeed); unit("autoTuneAmount", s.autoTuneAmount);
   unit("autoTuneHumanize", s.autoTuneHumanize); unit("autoTuneVibrato", s.autoTuneVibrato);
+  if (value.contains("tuneMode") && value["tuneMode"].is_number_integer()) s.tuneMode = std::clamp(value["tuneMode"].get<int>(), 0, 6);
+  bounded("tuneAttackMs", s.tuneAttackMs, 0.f, 200.f); bounded("tuneReleaseMs", s.tuneReleaseMs, 0.f, 500.f);
+  unit("tuneVibrato", s.tuneVibrato); bounded("tuneThroatLength", s.tuneThroatLength, -6.f, 6.f);
   boolean("harmony", s.harmony); unit("harmonyMix", s.harmonyMix);
-  bounded("harmonyInterval1", s.harmonyInterval1, 0.f, 12.f); bounded("harmonyInterval2", s.harmonyInterval2, 0.f, 12.f);
-  unit("harmonyMix2", s.harmonyMix2);
+  unit("harmonyMix2", s.harmonyMix2); unit("harmonyMix3", s.harmonyMix3); unit("harmonyMix4", s.harmonyMix4);
+  bounded("harmonyInterval1", s.harmonyInterval1, -12.f, 12.f); bounded("harmonyInterval2", s.harmonyInterval2, -12.f, 12.f);
+  bounded("harmonyInterval3", s.harmonyInterval3, -12.f, 12.f); bounded("harmonyInterval4", s.harmonyInterval4, -12.f, 12.f);
+  bounded("harmonyDelay1", s.harmonyDelay1, 0.f, 500.f); bounded("harmonyDelay2", s.harmonyDelay2, 0.f, 500.f);
+  bounded("harmonyDelay3", s.harmonyDelay3, 0.f, 500.f); bounded("harmonyDelay4", s.harmonyDelay4, 0.f, 500.f);
+  string("harmonyMode", s.harmonyMode); string("harmonyPreset", s.harmonyPreset);
   string("autoTuneKey", s.autoTuneKey); string("autoTuneScale", s.autoTuneScale);
   if (value.contains("autoTuneNotes") && value["autoTuneNotes"].is_array()) {
     std::vector<std::string> notes;
@@ -265,6 +290,7 @@ void settingsFromJson(const json& value, MicSettings& s) {
   auto oneOf = [](const std::vector<std::string>& choices, std::string& target, const char* fallback) {
     if (std::find(choices.begin(), choices.end(), target) == choices.end()) target = fallback;
   };
+  oneOf({"fixed", "scale", "chord"}, s.harmonyMode, "scale"); oneOf({"custom", "gospel", "choir", "gang", "whisper"}, s.harmonyPreset, "custom");
   oneOf(MicSettings::voiceNames(), s.voice, "none");
   if (s.voice == "tape") { s.tape = true; if (!value.contains("tapeMix")) s.tapeMix = s.voiceMix; }
   if (s.voice == "ringmod") { s.ringMod = true; if (!value.contains("ringModMix")) s.ringModMix = s.voiceMix; }
@@ -561,7 +587,7 @@ class Daemon {
                 {"guitarixEnabled", config_.guitarixEnabled}, {"guitarixGain", config_.guitarixGain},
                 {"micChannel", config_.micChannel}, {"guitarixAvailable", guitarixAvailable_},
                 {"inLevel", audio_.inLevel()}, {"outLevel", audio_.outLevel()}, {"rate", audio_.rate()},
-                {"pitchHz", audio_.pitchHz()}, {"correctedPitchHz", audio_.correctedPitchHz()},
+                {"targetNote", audio_.targetNote()}, {"pitchHz", audio_.pitchHz()}, {"correctedPitchHz", audio_.correctedPitchHz()},
                 {"pitchConfidence", audio_.pitchConfidence()},
                 {"momentaryDbfs", audio_.momentaryDbfs()}, {"clipping", audio_.clipping()},
                 {"momentaryLufs", audio_.metrics().momentaryLufs()}, {"preSpectrum", preSpectrum}, {"postSpectrum", postSpectrum},
@@ -570,6 +596,7 @@ class Daemon {
                 {"deEsserReductionDb", audio_.metrics().deEsserReductionDb()},
                 {"estimatedLatencyMs", std::round(1000.0 * reportedLatencySamples(settings, audio_.rate(), audio_.noiseReady()) / std::max(1, audio_.rate()))},
                 {"playbackUnderrunSamples", audio_.playbackUnderrunSamples()},
+                {"diagnostics", [&] { const auto d = audio_.diagnostics(); json stages = json::array(); for (size_t i = 0; i < d.stageUs.size(); ++i) stages.push_back({{"name", MicSettings::stageNames()[i]}, {"us", d.stageUs[i]}}); return json{{"peakDbfs", d.peakDbfs}, {"blockMs", d.blockMs}, {"discontinuities", d.discontinuities}, {"silentBlocks", d.dropouts}, {"blockCount", d.blockCount}, {"stageUs", stages}, {"protected", settings.limiter || settings.truePeak}}; }()},
                 {"hideAll", hidden_.all}, {"sameForAll", config_.sameForAll},
                 {"settings", settingsToJson(effectiveSettings())}, {"eqTypes", MicSettings::eqTypeNames()},
                 {"stages", MicSettings::stageNames()}, {"voices", MicSettings::voiceNames()},
@@ -657,6 +684,21 @@ class Daemon {
     };
     if (command == "micreset") {
       effectiveSettings(true) = MicSettings();
+      return commit();
+    }
+    if (command == "presetPack") {
+      if (!value.contains("presets") || !value["presets"].is_array() || value["presets"].empty() ||
+          value["presets"].size() > 100) return failure("expected 1-100 presets");
+      Config next = config_;
+      for (const auto& item : value["presets"]) {
+        if (!item.is_object() || !item.contains("key") || !item["key"].is_string() ||
+            !item.contains("settings") || item["settings"].empty()) return failure("invalid pack entry");
+        const auto key = item["key"].get<std::string>();
+        if (next.userPresets.count(key)) return failure("preset already exists in library or pack");
+        loadUserPreset(key, item, next);
+        if (!next.userPresets.count(key)) return failure("invalid pack entry");
+      }
+      config_.userPresets.swap(next.userPresets);
       return commit();
     }
     if (command == "presetSave" || command == "presetImport") {

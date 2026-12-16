@@ -80,7 +80,7 @@ void ControlServer::dropClient(int fd, std::map<int, std::string>& buffers) {
 }
 
 void ControlServer::run() {
-  const size_t kMaxRequest = 64 * 1024;
+  const size_t kMaxRequest = 1024 * 1024;
   std::map<int, std::string> buffers;
   while (!stop_) {
     std::vector<pollfd> pfds;
@@ -109,7 +109,7 @@ void ControlServer::run() {
       if (n <= 0) { dropClient(fd, buffers); continue; }
       std::string& acc = buffers[fd];
       acc.append(buf, n);
-      if (acc.size() > kMaxRequest) { dropClient(fd, buffers); continue; }  // no newline in 64 KiB: not a client we understand
+      if (acc.size() > kMaxRequest) { dropClient(fd, buffers); continue; }  // no newline in 1 MiB: not a client we understand
       size_t pos;
       while ((pos = acc.find('\n')) != std::string::npos) {
         std::string line = acc.substr(0, pos);

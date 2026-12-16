@@ -1,7 +1,9 @@
 #include "mic.hpp"
 #include "vocoder.hpp"
+#include "fx_dsp.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <numeric>
@@ -527,11 +529,14 @@ void PitchCorrector::init(int rate) {
   buf_.assign((size_t)(2 * base_) + 64, 0.f);
   // Half a second to walk back onto a period boundary: that is a hundredth of a
   // semitone of drift, and it only ever happens while nothing is being tuned.
+  fadeLength_ = std::max(1, (rate > 0 ? rate : 48000) / 250);  // 4 ms
   park_ = 1.f / std::max(1.f, 0.5f * (float)(rate > 0 ? rate : 48000));
   reset();
 }
 
 void PitchCorrector::reset() {
+  splicePeriod_ = nextPeriod_ = 0.f;
+  fadeLeft_ = 0;
   std::fill(buf_.begin(), buf_.end(), 0.f);
   w_ = 0;
   phase_ = 0;
@@ -540,17 +545,20 @@ void PitchCorrector::reset() {
 void PitchCorrector::process(float* x, int n, float period, float ratio) {
   if (buf_.empty()) return;
   const float L = (float)buf_.size();
-  const float P = std::clamp(period, 16.f, base_);
+  const float target = std::clamp(period, 16.f, base_);
+  if (!splicePeriod_) splicePeriod_ = target;
   const bool shifting = period > 0 && std::fabs(ratio - 1.f) > 1e-4f;
   // Reading the line more slowly than it is written drops the pitch: the delay
   // has to grow by a whole period every 1/(1-ratio) samples, and this phase
   // (0..1 of a period) is the count of how far through that it is.
-  const float d = shifting ? (1.f - ratio) / P : 0.f;
+  // Changing tap spacing in place jumps both read heads. Crossfade the
+  // two spacings at a shared phase instead of sweeping the delay (pitch bend).
+  // Finish any in-flight splice before accepting the latest tracker estimate.
   for (int i = 0; i < n; i++) {
     buf_[w_] = x[i];
     w_ = (w_ + 1) % buf_.size();
     if (shifting) {
-      phase_ += d;
+      phase_ += (1.f - ratio) / splicePeriod_;
       phase_ -= std::floor(phase_);
     } else if (phase_ > 0) {
       // Nothing to correct: drift onto a period boundary and stay there. At 0
@@ -568,8 +576,20 @@ void PitchCorrector::process(float* x, int n, float period, float ratio) {
       float fr = pos - i0;
       return mixf(buf_[i0], buf_[(i0 + 1) % buf_.size()], fr);
     };
-    float a = base_ + phase_ * P;
-    x[i] = (1.f - phase_) * tap(a) + phase_ * tap(a - P);
+    auto splice = [&](float spacing) {
+      const float a = base_ + phase_ * spacing;
+      return (1.f - phase_) * tap(a) + phase_ * tap(a - spacing);
+    };
+    if (!fadeLeft_ && target != splicePeriod_) {
+      nextPeriod_ = target;
+      fadeLeft_ = fadeLength_;
+    }
+    x[i] = splice(splicePeriod_);
+    if (fadeLeft_) {
+      const float t = 1.f - (float)fadeLeft_ / fadeLength_;
+      x[i] = mixf(x[i], splice(nextPeriod_), t * t * (3.f - 2.f * t));
+      if (!--fadeLeft_) splicePeriod_ = nextPeriod_;
+    }
   }
 }
 
@@ -886,7 +906,7 @@ void VocalDelay::setLine(Line& line, float ms, float feedback) {
 void VocalDelay::init(int rate) {
   rate_ = rate;
   slap_.buf.assign((size_t)(rate_ * 0.180f) + 16, 0.f);
-  long_.buf.assign((size_t)(rate_ * 1.100f) + 16, 0.f);
+  long_.buf.assign((size_t)(rate_ * 1.510f) + 16, 0.f);
   reset();
 }
 
@@ -898,7 +918,7 @@ void VocalDelay::reset() {
 }
 
 void VocalDelay::configure(bool slapOn, float slapTime, bool longOn, float longTime,
-                           float feedback, float tone) {
+                           float feedback, float tone, float syncMs) {
   slapOn_ = slapOn; longOn_ = longOn;
   slapTime = std::clamp(slapTime, 0.f, 1.f);
   longTime = std::clamp(longTime, 0.f, 1.f);
@@ -908,7 +928,7 @@ void VocalDelay::configure(bool slapOn, float slapTime, bool longOn, float longT
   // covers a quick rhythmic repeat through a slow tail without pretending BPM
   // exists when the microphone has no transport clock.
   setLine(slap_, 70.f + slapTime * 90.f, 0.12f);
-  setLine(long_, 220.f + longTime * 780.f, std::clamp(0.08f + feedback * 0.72f, 0.08f, 0.80f));
+  setLine(long_, syncMs > 0 ? syncMs : 220.f + longTime * 780.f, std::clamp(0.08f + feedback * 0.72f, 0.08f, 0.80f));
   // More damping makes every repeat darker, the way a filtered send should
   // retreat behind a vocal instead of building brittle high-frequency rings.
   damp_ = 0.30f + (1.f - tone) * 0.58f;
@@ -948,12 +968,16 @@ void MicProcessor::setRate(int rate) {
   inited_ = true;
   dry_.assign(8192, 0.f);
   harmony_.assign(8192, 0.f);
+  for (auto& buffer : harmonyDelayBuffers_) buffer.assign((size_t)rate_ + 8192, 0.f);
+  harmonyDelayWrite_.fill(0);
   denoise_.init(rate_);
   formant_.init(rate_);
   tracker_.init(rate_);
   corrector_.init(rate_);
   harmonyCorrector_.init(rate_);
   harmonyCorrector2_.init(rate_);
+  harmonyCorrector3_.init(rate_);
+  harmonyCorrector4_.init(rate_);
   doubler_.init(rate_);
   space_.init(rate_);
   delay_.init(rate_);
@@ -972,7 +996,8 @@ void MicProcessor::setSettings(const MicSettings& s) {
                       s.spaceModRate != s_.spaceModRate || s.spaceModDepth != s_.spaceModDepth;
   bool delayChanged = s.slapDelay != s_.slapDelay || s.slapDelayTime != s_.slapDelayTime ||
                       s.longDelay != s_.longDelay || s.longDelayTime != s_.longDelayTime ||
-                      s.longDelayFeedback != s_.longDelayFeedback || s.longDelayTone != s_.longDelayTone;
+                      s.longDelayFeedback != s_.longDelayFeedback || s.longDelayTone != s_.longDelayTone ||
+                      s.tempoBpm != s_.tempoBpm || s.delaySync != s_.delaySync;
   // Anything that holds audio (the pitch delay, the overlap-add queues) freezes
   // while it is bypassed and would play that stale audio out when switched back
   // on — a minute later, in the middle of a call. So the chain is emptied when a
@@ -988,18 +1013,24 @@ void MicProcessor::setSettings(const MicSettings& s) {
   auto pitchRuns = [](const MicSettings& m) {
     return (m.autoTune && m.autoTuneAmount > 0.f) || m.pitch != 0;
   };
-  auto formantRuns = [](const MicSettings& m) { return m.formant != m.pitch || (m.formantPreserve > 0.f && m.autoTune && m.autoTuneAmount > 0.f); };
+  auto formantRuns = [](const MicSettings& m) { return m.formant + m.tuneThroatLength != m.pitch || (m.formantPreserve > 0.f && m.autoTune && m.autoTuneAmount > 0.f); };
   const bool pitchRunChanged = pitchRuns(s) != pitchRuns(s_);
   const bool formantRunChanged = formantRuns(s) != formantRuns(s_);
   bool tailChanged = s.enabled != s_.enabled ||
                      s.voiceIsolation != s_.voiceIsolation || s.nrAlgorithm != s_.nrAlgorithm;
   // Starting or stopping a pitch stage must discard that stage's buffered
   // audio without erasing independent reverb and delay tails.
+  if (pitchRunChanged || s.autoTuneKey != s_.autoTuneKey || s.autoTuneScale != s_.autoTuneScale ||
+      s.autoTuneNotes != s_.autoTuneNotes || s.tuneMode != s_.tuneMode) {
+    tuneTargetHz_ = vibratoPhase_ = 0; octaveHold_ = 0; targetNote_.store(0);
+  }
   if (pitchRunChanged) {
     tracker_.reset();
     corrector_.reset();
     harmonyCorrector_.reset();
     harmonyCorrector2_.reset();
+    harmonyCorrector3_.reset();
+    harmonyCorrector4_.reset();
     tuneRatio_ = 1.f;
     tunePeriod_ = 0.f;
   }
@@ -1009,8 +1040,18 @@ void MicProcessor::setSettings(const MicSettings& s) {
   if (!s.autoTune || s.autoTuneAmount <= 0.f) tuneRatio_ = 1.f;
   // The aux holds its own audio and freezes while bypassed, just like the
   // shifter. Clear it without resetting the rest of an active lead chain.
-  if (s.harmony != s_.harmony || (s.harmonyMix > 0) != (s_.harmonyMix > 0)) harmonyCorrector_.reset();
-  if (s.harmony != s_.harmony || (s.harmonyMix2 > 0) != (s_.harmonyMix2 > 0)) harmonyCorrector2_.reset();
+  auto clearVoice = [&](int index, PitchCorrector& corrector, float before, float after) {
+    if (pitchRunChanged || s.harmony != s_.harmony || (before > 0) != (after > 0)) {
+      corrector.reset();
+      auto& buf = harmonyDelayBuffers_[index];
+      std::fill(buf.begin(),buf.end(),0.f);
+      harmonyGain_[index] = 0;
+    }
+  };
+  clearVoice(0,harmonyCorrector_,s_.harmonyMix,s.harmonyMix);
+  clearVoice(1,harmonyCorrector2_,s_.harmonyMix2,s.harmonyMix2);
+  clearVoice(2,harmonyCorrector3_,s_.harmonyMix3,s.harmonyMix3);
+  clearVoice(3,harmonyCorrector4_,s_.harmonyMix4,s.harmonyMix4);
   if (s.speechAssist != s_.speechAssist || s.keySuppression != s_.keySuppression || s.floorAdapt != s_.floorAdapt) speech_.reset();
   if (s.doubler != s_.doubler) doubler_.reset();
   tailChanged |= s.studioMode != s_.studioMode;
@@ -1026,12 +1067,19 @@ void MicProcessor::setSettings(const MicSettings& s) {
   if (spaceChanged) space_.configure(s_.space, s_.spaceSize, s_.spaceDecay,
                                      s_.spaceTone, s_.spacePreDelay, s_.spaceDiffusion,
                                      s_.spaceLowCut, s_.spaceModRate, s_.spaceModDepth);
-  if (delayChanged) delay_.configure(s_.slapDelay, s_.slapDelayTime, s_.longDelay,
-                                     s_.longDelayTime, s_.longDelayFeedback, s_.longDelayTone);
+  if (delayChanged) {
+    float syncFactor = s_.delaySync == "quarter" ? 1.f : s_.delaySync == "eighth" ? .5f :
+                       s_.delaySync == "dottedEighth" ? .75f : s_.delaySync == "triplet" ? (1.f/3.f) : 0.f;
+    delay_.configure(s_.slapDelay, s_.slapDelayTime, s_.longDelay, s_.longDelayTime,
+                     s_.longDelayFeedback, s_.longDelayTone, 60000.f*syncFactor/s_.tempoBpm);
+  }
   if (tailChanged) reset();
 }
 
 void MicProcessor::reset() {
+  spaceDsp_.reset();
+  fxDsp_ = {};
+  std::fill_n(harmonyGain_,4,0.f);
   speech_.reset();
   truePeakGuard_.reset();
   lookaheadLimiter_.reset(); loudnessTarget_.reset();
@@ -1046,8 +1094,13 @@ void MicProcessor::reset() {
   corrector_.reset();
   harmonyCorrector_.reset();
   harmonyCorrector2_.reset();
+  harmonyCorrector3_.reset();
+  harmonyCorrector4_.reset();
+  for (auto& buffer : harmonyDelayBuffers_) std::fill(buffer.begin(), buffer.end(), 0.f);
+  harmonyDelayWrite_.fill(0);
   doubler_.reset();
   tuneRatio_ = 1; tunePeriod_ = 0;
+  tuneTargetHz_ = vibratoPhase_ = 0.f; octaveHold_ = 0; targetNote_.store(0);
   pitchHz_.store(0.f, std::memory_order_relaxed);
   correctedPitchHz_.store(0.f, std::memory_order_relaxed);
   pitchConfidence_.store(0.f, std::memory_order_relaxed);
@@ -1104,7 +1157,7 @@ void MicProcessor::rebuild() {
   // formants still under a Pitch change already costs a shift of -pitch. The
   // Formant knob is an offset on top of that, which is why 0/0 is a bypass and
   // Pitch alone keeps the voice sounding like the same person.
-  formantRatio_ = semis(std::clamp(s_.formant, -12.f, 12.f) - std::clamp(s_.pitch, -12.f, 12.f));
+  formantRatio_ = semis(std::clamp(s_.formant + s_.tuneThroatLength, -12.f, 12.f) - std::clamp(s_.pitch, -12.f, 12.f));
 
   // 50/60 and their first harmonic only: a notch at 150 or 180 Hz would sit
   // right on a low speaking voice, and that is where hum has the least energy.
@@ -1142,6 +1195,10 @@ void MicProcessor::rebuild() {
     // would spend most of its travel in times too slow to hear apart, and cross
     // the whole musically interesting range in the last few percent.
     tuneTau_ = 0.20f * std::pow(0.01f, std::clamp(s_.autoTuneSpeed, 0.f, 1.f));
+    static constexpr float modeAttack[] = {0.f, 48.f, 23.f, 12.f, 4.f, 1.f, 2.f};
+    const int mode = std::clamp(s_.tuneMode, 0, 6);
+    if (mode && s_.tuneAttackMs <= 0.f) tuneTau_ = modeAttack[mode] * 0.001f;
+    if (s_.tuneAttackMs > 0.f) tuneTau_ = s_.tuneAttackMs * 0.001f;
     for (int i = 0; i < 12; i++) tuneMask_[i] = false;
     if (!s_.autoTuneNotes.empty()) {
       for (const std::string& note : s_.autoTuneNotes) tuneMask_[keyIndex(note)] = true;
@@ -1187,6 +1244,8 @@ float MicProcessor::snapHz(float f) const {
 
 void MicProcessor::process(float* x, int n) {
   if (n <= 0) return;
+  const bool profile = s_.profileCpu;
+  const auto profileStart = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   if (!inited_) setRate(rate_);   // no format callback yet: size the buffers now
   if (dirty_) rebuild();
 
@@ -1212,7 +1271,7 @@ void MicProcessor::process(float* x, int n) {
     for (int i = 0; i < n; i++) x[i] = mixf(dry_[i], x[i], m);
   };
 
-  float inPeak = 0;
+  float inPeak = 0, blockPeak = 0;
   for (int i = 0; i < n; i++) {
     // A single wild sample used to live on in the filter memories: inf and NaN
     // for ever, and a merely huge value (1e19 is an ordinary bit pattern for
@@ -1222,6 +1281,9 @@ void MicProcessor::process(float* x, int n) {
     else if (x[i] > 4.f) x[i] = 4.f;
     else if (x[i] < -4.f) x[i] = -4.f;
     inPeak = std::max(inPeak, std::fabs(x[i]));
+    blockPeak = std::max(blockPeak, std::fabs(x[i]));
+    if (std::fabs(x[i] - previousInput_) > 1.5f) diagDiscontinuities_.fetch_add(1, std::memory_order_relaxed);
+    previousInput_ = x[i];
   }
   metrics_.input(x, n, rate_);
   metrics_.reduction(0.f, 0.f, 0.f, 0.f);
@@ -1241,7 +1303,9 @@ void MicProcessor::process(float* x, int n) {
     // code it was when the order was fixed; only the sequencing moved, so a
     // reordered chain is not a different implementation of the same effects.
     for (int k = 0; k < orderN_; k++) {
-      switch (order_[k]) {
+      const int stage = order_[k];
+      const auto stageStart = profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+      switch (stage) {
       case StHpf: {
         if (s_.highPass) for (int i = 0; i < n; i++) x[i] = hp_.run(x[i]);
         break;
@@ -1392,7 +1456,7 @@ void MicProcessor::process(float* x, int n) {
         const bool wantPitch = wantTune || pitchRatio_ != 1.f;
         const float harmonyMix1 = s_.harmonyMix;
         const float harmonyMix2 = s_.harmonyMix2;
-        const bool wantHarmony = s_.harmony && (harmonyMix1 > 0.f || harmonyMix2 > 0.f) && canMix;
+        const bool wantHarmony = s_.harmony && (harmonyMix1 > 0.f || harmonyMix2 > 0.f || s_.harmonyMix3 > 0.f || s_.harmonyMix4 > 0.f) && canMix;
         const bool preserveTuneFormants = s_.formantPreserve > 0.f && wantTune;
         const bool wantFormant = std::fabs(formantRatio_ - 1.f) > 1e-3f || preserveTuneFormants;
         const bool wantDoubler = s_.doubler;
@@ -1401,15 +1465,27 @@ void MicProcessor::process(float* x, int n) {
         if (wantPitch || wantFormant || wantDoubler || wantHarmony) captureDry();
         if (wantPitch || wantDoubler || wantHarmony) {
           tracker_.push(x, n);
-          const float p = tracker_.period();
+          float p = tracker_.period();
+          const int mode = std::clamp(s_.tuneMode, 0, 6);
+          // Suppress brief octave flips, but accept sustained octave jumps.
+          if (mode && p > 0 && tunePeriod_ > 0 && std::fabs(std::fabs(std::log2(p/tunePeriod_))-1.f) < .09f) {
+            octaveHold_ += n;
+            if (octaveHold_ < rate_ / 25) p = tunePeriod_;
+            else tunePeriod_ = p;
+          } else octaveHold_ = 0;
+          const float confidence = tracker_.confidence();
+          const bool voiced = p > 0 && (!mode || confidence >= (mode <= 3 ? .34f : .21f));
           pitchConfidence_.store(tracker_.confidence(), std::memory_order_relaxed);
           pitchHz_.store(p > 0.f ? (float)rate_ / p : 0.f, std::memory_order_relaxed);
           // Smooth the period rather than take it raw: it is the distance between
           // the corrector's two heads, and stepping that in the middle of a note is
           // audible even when the pitch it reports is right.
-          if (p > 0) tunePeriod_ = tunePeriod_ > 0 ? mixf(tunePeriod_, p, 0.35f) : p;
+          if (voiced) {
+            const float follow = mode ? 1.f - std::exp(-n / (rate_ * (.01f + .03f * (1.f-confidence)))) : .35f;
+            tunePeriod_ = tunePeriod_ > 0 ? mixf(tunePeriod_, p, follow) : p;
+          }
           float want = 1.f;
-          if (wantTune && p > 0 && tunePeriod_ > 0) {
+          if (wantTune && voiced && tunePeriod_ > 0) {
             const float f = (float)rate_ / tunePeriod_;
             // ^amount travels that fraction of the distance to the note; the clamp is
             // the seatbelt for the octave error the detector will make eventually.
@@ -1417,17 +1493,37 @@ void MicProcessor::process(float* x, int n) {
             // up to half an octave to reach the nearest copy of that pitch
             // class. Keep the octave-error seatbelt while allowing that full
             // musically necessary range.
-            const float snapped = snapHz(f);
+            float snapped = snapHz(f);
+            if (mode && tuneTargetHz_ > 0.f) {
+              const float previous = std::fabs(1200.f * std::log2(f / tuneTargetHz_));
+              const float nearest = std::fabs(1200.f * std::log2(f / snapped));
+              if (previous < nearest + (mode <= 3 ? 24.f : 9.f)) snapped = tuneTargetHz_;
+            }
+            tuneTargetHz_ = snapped;
             const float deviation = std::log2(f / snapped);
             const float retained = std::clamp(s_.autoTuneVibrato + 0.35f * s_.autoTuneHumanize, 0.f, 0.9f);
             const float natural = std::clamp(s_.naturalTune, 0.f, 1.f) * (1.f - std::clamp(tracker_.confidence(), 0.f, 1.f));
-            const float target = snapped * std::exp2(deviation * std::max(retained, natural));
+            const float softness = mode == 1 ? .32f : mode == 2 ? .11f : 0.f;
+            const float target = snapped * std::exp2(deviation * std::max({retained, natural, softness}));
             want = std::clamp(std::pow(target / f, tuneAmount_), semis(-6.f), semis(6.f));
           }
           // Glide once per block, so the correction slides into the note — and back
           // to 1 through an unvoiced consonant — instead of stepping.
           const float glide = std::clamp(s_.naturalTune, 0.f, 1.f) * std::clamp(tracker_.confidence(), 0.f, 1.f);
-          const float tau = tuneTau_ * (1.f + 3.f * glide);
+          float tau = tuneTau_ * (1.f + 3.f * glide);
+          if (wantTune && std::fabs(want - 1) < std::fabs(tuneRatio_ - 1)) {
+            if (s_.tuneReleaseMs > 0.f) tau = s_.tuneReleaseMs * 0.001f;
+            else if (s_.tuneMode > 0) {
+              static constexpr float modeRelease[] = {0.f, 100.f, 65.f, 35.f, 18.f, 8.f, 12.f};
+              tau = modeRelease[std::clamp(s_.tuneMode, 0, 6)] * 0.001f;
+            }
+          }
+          if (!wantTune || !voiced) tuneTargetHz_ = 0.f;
+          targetNote_.store(tuneTargetHz_,std::memory_order_relaxed);
+          vibratoPhase_ += 5.5f * n / rate_;
+          vibratoPhase_ -= std::floor(vibratoPhase_);
+          if (wantTune && voiced && s_.tuneVibrato > 0.f)
+            want *= semis(s_.tuneVibrato * std::sin(2.f * kPi * vibratoPhase_));
           const float c = 1.f - std::exp(-(float)n / std::max(1.f, tau * rate_));
           if (wantTune) tuneRatio_ += c * (want - tuneRatio_);
           else tuneRatio_ = 1.f;
@@ -1444,25 +1540,45 @@ void MicProcessor::process(float* x, int n) {
           if (wantHarmony) {
             const float lead = p > 0.f ? (float)rate_ / p : 0.f;
             float target = lead > 0.f ? snapHz(lead) : 0.f;
-            if (target > 0.f) {
-              const float intervals[2] = {std::clamp((s_.harmonyInterval1 <= 0.f ? 4.f : s_.harmonyInterval1), 0.f, 12.f), std::clamp(s_.harmonyInterval2, 0.f, 12.f)};
-              const float mixes[2] = {std::clamp(harmonyMix1, 0.f, 1.f), std::clamp(harmonyMix2, 0.f, 1.f)};
-              PitchCorrector* correctors[2] = {&harmonyCorrector_, &harmonyCorrector2_};
-              for (int voice = 0; voice < 2; ++voice) {
+            const bool singing = target > 0 && voiced;
+            if (!singing) target = rate_ / per;
+            {
+              const float intervals[4] = {std::clamp(s_.harmonyInterval1, -12.f, 12.f), std::clamp(s_.harmonyInterval2, -12.f, 12.f), std::clamp(s_.harmonyInterval3, -12.f, 12.f), std::clamp(s_.harmonyInterval4, -12.f, 12.f)};
+              const float mixes[4] = {std::clamp(harmonyMix1, 0.f, 1.f), std::clamp(harmonyMix2, 0.f, 1.f), std::clamp(s_.harmonyMix3, 0.f, 1.f), std::clamp(s_.harmonyMix4, 0.f, 1.f)};
+              PitchCorrector* correctors[4] = {&harmonyCorrector_, &harmonyCorrector2_, &harmonyCorrector3_, &harmonyCorrector4_};
+              for (int voice = 0; voice < 4; ++voice) {
                 if (mixes[voice] <= 0.f) continue;
-                float best = snapHz(target * semis(intervals[voice]));
-                if (voice == 0 && s_.harmonyInterval1 == 0) {
-                  // Existing presets used the closest allowed upper third.
-                  best = target;
-                  for (int st=3; st<=9; ++st) {
-                    float candidate = snapHz(target * semis(float(st)));
-                    float delta = 12.f * std::log2(candidate / target);
-                    if (delta >= 2.9f && delta <= 9.1f) { best = candidate; break; }
+                float best = target * semis(intervals[voice]);
+                if (s_.harmonyMode == "fixed") best = (singing ? lead : target) * semis(intervals[voice]);
+                else if (s_.harmonyMode == "chord" || (voice == 0 && intervals[0] == 0)) {
+                  // Walk scale degrees, not chromatic semitones, to build a diatonic chord.
+                  const int degree[] = {2,4,6,7};
+                  int left = degree[voice];
+                  for (int st=1; st<=12; ++st) {
+                    float note = target*semis(float(st));
+                    if (std::fabs(snapHz(note)-note) < .05f && !(voice==0 && st<3 && left==1)) {
+                      best = note;
+                      if (!--left) break;
+                    }
                   }
-                }
+                } else best = snapHz(best);
                 std::memcpy(harmony_.data(), dry_.data(), (size_t)n * sizeof(float));
-                correctors[voice]->process(harmony_.data(), n, per, best / lead);
-                for (int i = 0; i < n; ++i) x[i] += harmony_[i] * mixes[voice];
+                correctors[voice]->process(harmony_.data(), n, per, singing ? std::clamp(best/lead,.45f,2.25f) : 1.f);
+                const float delays[4] = {s_.harmonyDelay1, s_.harmonyDelay2, s_.harmonyDelay3, s_.harmonyDelay4};
+                auto& delayBuffer = harmonyDelayBuffers_[(size_t)voice];
+                const size_t capacity = delayBuffer.size();
+                const size_t delaySamples = std::min(capacity - 1, (size_t)(std::clamp(delays[voice], 0.f, 500.f) * rate_ * 0.001f));
+                size_t& write = harmonyDelayWrite_[(size_t)voice];
+                for (int i = 0; i < n; ++i) {
+                  auto& gain = harmonyGain_[voice];
+                  gain += ((singing ? 1.f : 0.f)-gain) / (.004f*rate_);
+                  const float sample = harmony_[i] * gain;
+                  const size_t read = (write + capacity - delaySamples) % capacity;
+                  const float delayed = delaySamples ? delayBuffer[read] : sample;
+                  delayBuffer[write] = sample;
+                  write = (write + 1) % capacity;
+                  x[i] += delayed * mixes[voice];
+                }
               }
             }
           }
@@ -1481,6 +1597,7 @@ void MicProcessor::process(float* x, int n) {
         break;
       }
       case StFx: {
+        { float a[13]={s_.fxMicropitch,s_.fxChorus,s_.fxFlanger,s_.fxPhaser,s_.fxRotary,s_.fxBitcrush,s_.fxTube,s_.fxTape,s_.fxTransistor,s_.fxSoftClip,s_.fxHardClip,s_.fxWavefold,s_.fxTalkbox}; for(int i=0;i<n;i++) x[i]=fxDsp_.process(x[i],a,float(rate_),s_.tempoBpm); }
         if (s_.vocoder) { captureDry(); vocoder_.process(x, n, 1.f); blendDry(s_.vocoderMix); }
         if (s_.tape) {
           captureDry();
@@ -1511,19 +1628,21 @@ void MicProcessor::process(float* x, int n) {
       case StVerb: {
         const bool hasSpace = s_.space != "none";
         const bool hasDelay = s_.slapDelay || s_.longDelay;
-        if (hasSpace || hasDelay) {
-          // Wrapped round the outside rather than reaching into Space::mix_, which
-          // is the preset's own wet balance and tuned along with its trim. So 100%
-          // here is the room exactly as designed, and the knob takes it back
-          // towards dry from there.
+        const bool extra = s_.spaceShimmerAmount || s_.spaceReverseAmount || s_.spaceGranularAmount || s_.spaceFilteredEchoAmount;
+        if (!extra) spaceDsp_.reset();
+        if (canMix && (hasSpace || hasDelay || extra)) {
           captureDry();
-          if (hasSpace) {
-            space_.process(x, n);
-            blendDry(s_.spaceMix);
+          if (hasSpace) { space_.process(x,n); blendDry(s_.spaceMix); }
+          if (hasDelay) delay_.process(dry_.data(),x,n,s_.slapDelayMix,s_.longDelayMix);
+          const float division = s_.delaySync == "quarter" ? 1.f : s_.delaySync == "eighth" ? .5f :
+            s_.delaySync == "dottedEighth" ? .75f : s_.delaySync == "triplet" ? 1.f/3.f : 0.f;
+          const float seconds = division ? 60.f*division/s_.tempoBpm : .22f+.78f*s_.longDelayTime;
+          if (extra || s_.spaceDuckAmount) for (int i=0; i<n; ++i) {
+            const float input = dry_[i];
+            const float aux = extra ? spaceDsp_.process(input,rate_,s_.spaceShimmerAmount,s_.spaceReverseAmount,
+              s_.spaceGranularAmount,s_.spaceFilteredEchoAmount,seconds) : 0.f;
+            x[i] = input + (x[i]-input+aux)*spaceDsp_.duck(input,rate_,s_.spaceDuckAmount);
           }
-          // Sends take the captured lead, not the already reverberated signal:
-          // delay repeats stay defined instead of recursively washing out.
-          if (hasDelay) delay_.process(dry_.data(), x, n, s_.slapDelayMix, s_.longDelayMix);
         }
         break;
       }
@@ -1571,6 +1690,7 @@ void MicProcessor::process(float* x, int n) {
         break;
       }
       }
+      if (profile) diagStageUs_[stage].store(std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - stageStart).count(), std::memory_order_relaxed);
     }
   }
 
@@ -1584,6 +1704,9 @@ void MicProcessor::process(float* x, int n) {
       y *= gainNow_;
     }
     if (s_.enabled && s_.truePeak) truePeakGuard_.process(&y, 1, s_.limiter ? limiterCeilingGain_ : dbToLin(-1.f));
+    // Explicit final headroom guard, independent of the selectable insert chain.
+    const float safetyCeiling = s_.limiter ? limiterCeilingGain_ : 1.f;
+    if (s_.enabled && s_.limiter && std::fabs(y) > safetyCeiling) y = std::copysign(safetyCeiling, y);
     // Gentle soft limiter so an effect (or the makeup gain) can never clip hard.
     float a = std::fabs(y);
     if (a > 0.8f) y = std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f), y);
@@ -1603,4 +1726,8 @@ void MicProcessor::process(float* x, int n) {
 #if defined(__x86_64__) || defined(__i386__)
   _mm_setcsr(mxcsr);   // the callback borrowed the thread; hand it back as found
 #endif
+  diagPeakDbfs_.store(blockPeak > 0.f ? 20.f * std::log10(blockPeak) : -120.f, std::memory_order_relaxed);
+  diagBlocks_.fetch_add(1, std::memory_order_relaxed);
+  if (blockPeak < 1.0e-6f) diagDropouts_.fetch_add(1, std::memory_order_relaxed);
+  if (profile) { const auto elapsed = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - profileStart).count(); diagBlockMs_.store(elapsed, std::memory_order_relaxed); }
 }

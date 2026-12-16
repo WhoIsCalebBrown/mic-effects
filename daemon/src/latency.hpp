@@ -17,8 +17,8 @@ inline unsigned reportedLatencySamples(const MicSettings& s, int rate, bool read
   if (studio && s.deEsser) n += 960u;
   if (studio && s.noiseGate) n += 480u;
   if ((s.autoTune && s.autoTuneAmount > 0.f) || s.pitch != 0.f)
-    n += (unsigned)std::max(64, rate * 671 / 48000);
-  if ((s.formant != s.pitch || (s.formantPreserve > 0 && s.autoTune && s.autoTuneAmount > 0)) && rate == 48000) n += 855u;
+    n += (unsigned)std::max(64, rate / 60) - 1;
+  if ((s.formant + s.tuneThroatLength != s.pitch || (s.formantPreserve > 0 && s.autoTune && s.autoTuneAmount > 0)) && rate == 48000) n += 1023u;
   if (s.limiter && s.lookaheadLimiter) n += (unsigned)std::clamp(rate / 200, 24, 1023);
   return n;
 }

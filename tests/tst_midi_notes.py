@@ -49,3 +49,39 @@ class MidiNotesTest(unittest.TestCase):
             self.assertEqual([__import__("json").loads(row)["notes"] for row in fake.sent], [["c"], []])
 
 if __name__ == "__main__": unittest.main()
+
+class MidiMappingTest(unittest.TestCase):
+    def test_mapping_validates_cc_range_and_generates_mic_settings(self):
+        mapping = midi.MidiMapping({"cc": {"7": {"setting": "tempoBpm", "min": 40, "max": 240}}})
+        self.assertEqual(mapping.feed("Control change 0, controller 7, value 64"), {"tempoBpm": 140.79})
+        with self.assertRaises(ValueError):
+            midi.MidiMapping({"cc": {"128": {"setting": "tempoBpm", "min": 0, "max": 2}}})
+
+    def test_program_map_and_clock_loss_timeout(self):
+        mapping = midi.MidiMapping({"programs": {"3": "vocal"}, "clock": True})
+        self.assertEqual(mapping.feed("Program change 0, program 3"), {"preset": "vocal"})
+        clock = midi.MidiClock(24)
+        self.assertIsNone(clock.tick(0.0))
+        self.assertAlmostEqual(clock.tick(1.0 / 24), 60.0)
+        self.assertIsNone(clock.expire(3.0))
+
+class MidiProtocolTest(unittest.TestCase):
+    def test_sender_uses_greeting_to_resolve_preset_and_patch(self):
+        class Stream:
+            def __init__(self):
+                self.writes = []
+                self.replies = [b'{"type":"state","mic":{"userPresets":[{"key":"vocal","settings":{"spaceMix":0.2}}]}}\n', b'{"type":"ok"}\n']
+            def write(self, data): self.writes.append(__import__("json").loads(data))
+            def readline(self): return self.replies.pop(0)
+            def close(self): pass
+        stream = Stream()
+        sender = midi.NoteSender()
+        sender.stream = stream
+        sender.sock = object()
+        sender.state = {"userPresets": [{"key":"vocal", "settings":{"spaceMix":0.2}}]}
+        sender.send_settings({"preset":"vocal"})
+        self.assertEqual(stream.writes, [{"cmd":"set","mic":{"settings":{"spaceMix":0.2}}}])
+
+    def test_mapping_toggles_and_clock_setting_ranges(self):
+        mapping = midi.MidiMapping({"cc":{"10":{"setting":"spaceMix","min":0,"max":1}, "11":{"setting":"autoTune","min":0,"max":1}}})
+        self.assertIs(mapping.feed("Control change 0, controller 11, value 127")["autoTune"],True)

@@ -31,7 +31,7 @@ int main() {
   assert(impulseOffset(guarded) == 240);
   assert(reportedLatencySamples(guarded,48000) == 240);
   auto natural = direct; natural.autoTune = true; natural.autoTuneAmount = 1; natural.formantPreserve = .7f;
-  assert(reportedLatencySamples(natural,48000) == 671 + 855);
+  assert(reportedLatencySamples(natural,48000) == impulseOffset(natural));
   auto spectral = direct;
   spectral.voiceIsolation = true;
   const unsigned spectralDelay = impulseOffset(spectral);
@@ -61,6 +61,8 @@ int main() {
   pitch.formant = 3.f;
   const int pitchDelay = impulseOffset(pitch);
   assert(pitchDelay >= 0);
-  assert(reportedLatencySamples(pitch, 48000) == 671);
+  auto tuned = direct; tuned.autoTune = true; tuned.autoTuneAmount = 1;
+  assert(reportedLatencySamples(tuned,48000) == impulseOffset(tuned));
+  assert(std::abs((int)reportedLatencySamples(pitch,48000) - pitchDelay) < 320);
   std::puts("algorithmic latency impulse checks passed");
 }

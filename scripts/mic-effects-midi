@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Keyboard-free MIDI latch: connect a controller, run this tool, then play notes to constrain Auto-Tune. List ports with aconnect -l and select one with --port CLIENT:PORT. Ctrl-C releases the latch. Reads ALSA events only; never opens audio devices."""
 import argparse
+import time
 import json
 import os
 import re
@@ -10,6 +11,52 @@ import sys
 
 NOTE = ("c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b")
 EVENT = re.compile(r"\bNote (on|off)\s+(?:\d+,\s*note\s+)?(\d+),\s*velocity\s+(\d+)", re.I)
+
+CC_EVENT = re.compile(r"Control change .*?controller (\d+), value (\d+)", re.I)
+PROGRAM_EVENT = re.compile(r"Program change .*?program (\d+)", re.I)
+
+class MidiMapping:
+    """Validated optional mapping from aseqdump events to daemon mic settings."""
+    SWITCH = {"voiceIsolation","noiseGate","autoLevel","deEsser","autoTune","harmony","doubler","longDelay","vocoder","tape"}
+    ALLOWED = SWITCH | {"tempoBpm", "voiceIsolationIntensity", "autoTuneSpeed", "deEsserIntensity", "autoLevelRatio", "spaceMix", "longDelayMix", "harmonyMix", "fxChorus", "fxTube"}
+    def __init__(self, config):
+        if not isinstance(config, dict): raise ValueError("mapping config must be an object")
+        self.cc = {}
+        for raw, row in config.get("cc", {}).items():
+            n = int(raw)
+            if not 0 <= n <= 127 or not isinstance(row, dict): raise ValueError("invalid CC mapping")
+            setting, lo, hi = row.get("setting"), row.get("min"), row.get("max")
+            if setting not in self.ALLOWED or not isinstance(lo, (int,float)) or not isinstance(hi, (int,float)) or lo >= hi: raise ValueError("invalid CC mapping range/setting")
+            if not (40 <= lo < hi <= 240 if setting == 'tempoBpm' else 0 <= lo < hi <= 1):
+                raise ValueError('CC bounds outside the setting range')
+            self.cc[n] = (setting, float(lo), float(hi))
+        self.programs = config.get("programs", {})
+        if not isinstance(self.programs, dict) or any(not str(k).isdigit() or not 0 <= int(k) <= 127 or not isinstance(v, str) for k,v in self.programs.items()): raise ValueError("invalid program mapping")
+        self.clock = config.get("clock", False)
+        if not isinstance(self.clock, bool): raise ValueError("clock must be boolean")
+    def feed(self, line):
+        m = CC_EVENT.search(line)
+        if m and int(m.group(1)) in self.cc:
+            setting, lo, hi = self.cc[int(m.group(1))]
+            value = lo + int(m.group(2)) / 127 * (hi-lo)
+            return {setting: value >= .5 if setting in self.SWITCH else round(value, 3 if setting != "tempoBpm" else 2)}
+        m = PROGRAM_EVENT.search(line)
+        if m and m.group(1) in self.programs: return {"preset": self.programs[m.group(1)]}
+        return None
+
+class MidiClock:
+    def __init__(self, ppqn=24, timeout=2.5):
+        if not isinstance(ppqn, int) or ppqn < 1: raise ValueError("ppqn must be positive")
+        self.ppqn, self.timeout, self.last = ppqn, timeout, None
+    def tick(self, now):
+        if self.last is None: self.last = now; return None
+        interval = now-self.last; self.last = now
+        if interval <= 0: return None
+        bpm = 60.0 / (interval*self.ppqn)
+        return round(bpm, 2) if 40 <= bpm <= 240 else None
+    def expire(self, now):
+        if self.last is None or now-self.last > self.timeout: self.last = None; return None
+        return False
 
 class NoteLatch:
     def __init__(self): self.held = set()
@@ -30,44 +77,79 @@ class NoteSender:
         runtime = runtime or os.environ.get("XDG_RUNTIME_DIR", "/tmp")
         self.path = os.path.join(runtime, "mic-effects", "ctl.sock")
         self.sock = None
+        self.state = None
 
-    def send(self, notes):
-        if self.sock is None:
-            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.sock.settimeout(2)
-            self.sock.connect(self.path)
-            self.stream = self.sock.makefile("rwb", buffering=0)
-            self.stream.readline()  # daemon's initial state greeting
-        payload = (json.dumps({"cmd": "midiNotes", "notes": notes}, separators=(",", ":")) + "\n").encode()
-        self.stream.write(payload)
+    def _connect(self):
+        if self.sock is not None: return
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(2)
+        self.sock.connect(self.path)
+        self.stream = self.sock.makefile("rwb", buffering=0)
+        greeting = json.loads(self.stream.readline() or b"{}")
+        self.state = greeting.get("mic", greeting)
+
+    def _request(self, payload):
+        self.stream.write((json.dumps(payload, separators=(",", ":")) + "\n").encode())
         reply = json.loads(self.stream.readline() or b"{}")
         while reply.get("type") == "state": reply = json.loads(self.stream.readline() or b"{}")
-        if reply.get("type") != "ok": raise BrokenPipeError(reply.get("error", "daemon rejected MIDI notes"))
+        if reply.get("type") != "ok": raise BrokenPipeError(reply.get("error", "daemon rejected MIDI update"))
+
+    def send(self, notes):
+        self._connect()
+        self._request({"cmd":"midiNotes", "notes":notes})
+
+    def send_settings(self, settings):
+        self._connect()
+        patch = dict(settings)
+        key = patch.pop("preset", None)
+        if key is not None:
+            presets = self.state.get("userPresets", [])
+            found = next((row.get("settings") for row in presets if row.get("key") == key), None)
+            if found is None:
+                path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "factory-presets.json")
+                with open(path, encoding="utf-8") as source: rows = json.load(source)
+                found = next((row.get("set") for row in rows if row.get("key") == key), None)
+            if found is None: raise ValueError("unknown preset key: " + str(key))
+            patch.update(found)
+        self._request({"cmd": "set", "mic": {"settings": patch}})
 
     def close(self):
         if self.sock is not None:
             self.stream.close(); self.sock.close(); self.sock = None
+            self.state = None
 
-
-def send_notes(notes, runtime=None):
-    runtime = runtime or os.environ.get("XDG_RUNTIME_DIR", "/tmp")
-    path = os.path.join(runtime, "mic-effects", "ctl.sock")
-    payload = (json.dumps({"cmd": "midiNotes", "notes": notes}) + "\n").encode()
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-        sock.settimeout(2); sock.connect(path); sock.sendall(payload); sock.recv(4096)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mapping", help="opt-in JSON file for CC/program/clock mappings")
     parser.add_argument("--port", help="ALSA sequencer port passed to aseqdump (default: aseqdump auto-select)")
     args = parser.parse_args()
+    mapping = MidiMapping(json.load(open(args.mapping))) if args.mapping else None
     command = ["aseqdump"] + (["-p", args.port] if args.port else [])
     latch = NoteLatch()
     sender = NoteSender()
+    clock = MidiClock() if mapping and mapping.clock else None
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=None, env=dict(os.environ, LC_ALL="C"), text=True, bufsize=1)
+    ticks = []
+    last_bpm = None
     try:
         for line in proc.stdout:
             notes = latch.feed(line)
             if EVENT.search(line): sender.send(notes)
+            if mapping:
+                update = mapping.feed(line)
+                if update: sender.send_settings(update)
+                if clock and "Clock" in line:
+                    bpm = clock.tick(time.monotonic())
+                    if bpm is None: ticks.clear()
+                    else: ticks.append(bpm)
+                    if len(ticks) == 24:
+                        bpm = round(24 / sum(1 / t for t in ticks), 1)
+                        ticks.clear()
+                        if last_bpm is None or abs(bpm-last_bpm) >= .5:
+                            sender.send_settings({"tempoBpm": bpm})
+                            last_bpm = bpm
+                if clock: clock.expire(time.monotonic())
     except (KeyboardInterrupt, BrokenPipeError):
         pass
     except OSError as exc:

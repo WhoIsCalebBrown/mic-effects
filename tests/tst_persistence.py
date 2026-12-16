@@ -85,6 +85,14 @@ def exercise(base):
             assert json.loads(run('status'))['settings']['vocoder']
             run('preset','studio-smooth')
             assert not json.loads(run('status'))['settings']['vocoder']
+            pack = str(base/'set.json')
+            run('pack-export',pack,'orbit-lead','moon-mouse')
+            run('pack-import',pack)
+            assert {'orbit-lead','moon-mouse'} <= {p['key'] for p in json.loads(run('status'))['userPresets']}
+            duplicate = json.loads(Path(pack).read_text())['presets']
+            duplicate[0]['key'] = 'untouched'
+            assert call('presetPack', presets=duplicate)['type'] == 'error'
+            assert 'untouched' not in {p['key'] for p in call('get')['mic']['userPresets']}
             run('mute'); run('ptt','--seconds','0.05')
             assert json.loads(run('status'))['muted']
             print('Preset import, rollback and backup PASS')
